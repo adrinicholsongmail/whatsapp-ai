@@ -39,6 +39,7 @@ import {
   normalizeMassageType
 } from "./BookingPolicy.js";
 import { planBusinessKnowledgeReply } from "./ConversationPlanner.js";
+import { handleAI } from "./ai.js";
 import { formatDateArabic } from "./DateParser.js";
 import {
   extractBookingInfo,
@@ -55,6 +56,12 @@ import {
 import { isSlotAvailable, getAvailableSlots } from "./Scheduler.js";
 
 const usersDB = new Map();
+
+function isUnansweredBusinessQuestion(text = "") {
+  const q = /[?؟]|\b(what|when|where|how|can|do|does|is|are|price|cost|hours|open|available|offer|discount)\b|(?:كم|هل|وين|فين|متى|كيف|وش|ايش|إيش|السعر|الأسعار|دوام|موقع|خصم|عرض)/i;
+  const topic = /\b(massage|therapist|booking|service|location|cancel|reschedule|late|arrival|couples|lymphatic|pedicure|manicure|hijama)\b|(?:مساج|جلسة|حجز|موعد|خدمة|خدمات|أخصائية|اخصائية|أخصائي|اخصائي|إلغاء|الغاء|تعديل|تأخير|وصول|استرخاء|رياضي|لمفاوي|حجامة|رجال|نساء|موقع|دوام|سعر|أسعار|السعر|خصم|عرض|أظافر|بدكير|منكير)/i;
+  return q.test(text) && topic.test(text);
+}
 
 async function safeSaveMessage(phone, role, message) {
   try {
@@ -782,6 +789,28 @@ export async function handleIncomingMessage(from, msg) {
   if (plannedBusinessReply) {
     current.outOfScopeCount = 0;
     await reply(from, plannedBusinessReply);
+    return;
+  }
+
+  if (isUnansweredBusinessQuestion(text)) {
+    const aiResult = await handleAI(rawText || text, from, {
+      bookingInProgress: Boolean(current.type || current.duration || current.bookingDate || current.time),
+      missingField: getNextMissingQuestion(current)
+    });
+
+    if (aiResult.handoff) {
+      await setMode(from, user, "human");
+      await saveLearningCase({
+        phone: from,
+        customerMessage: rawText || text,
+        aiResponseBeforeHandoff: aiResult.reply,
+        handoffReason: aiResult.reason || "ai_fallback_handoff",
+        extractedBookingInfo: current,
+        category: "ai_fallback"
+      });
+    }
+
+    await reply(from, aiResult.reply);
     return;
   }
 

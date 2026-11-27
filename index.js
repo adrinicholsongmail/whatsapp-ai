@@ -1,6 +1,6 @@
 import express from "express";
 import bodyParser from "body-parser";
-import { handleIncomingMessage } from "./modules/BookingEngine.js";
+import { handleIncomingMessage } from "./modules/bookingEngine.js";
 
 const app = express();
 app.use(bodyParser.urlencoded({ extended: false }));
