@@ -1,0 +1,875 @@
+// modules/BookingEngine.js
+
+import { sendMessage } from "./twilioClient.js";
+import {
+  saveBookingToDatabase,
+  saveMessageToDatabase,
+  updateBookingStatusInDatabase,
+  updateBookingDateTimeInDatabase,
+  updateBookingFieldsInDatabase,
+  updateCustomerConversationMode,
+  loadUserStateFromDatabase
+} from "./database.js";
+import { saveLearningCase } from "./LearningEngine.js";
+import { sendFirstTimePromo } from "./NotificationEngine.js";
+import {
+  createNewUser,
+  getActiveBooking,
+  setConversationMode,
+  isHumanMode
+} from "./ConversationManager.js";
+import {
+  normalizeArabicNumbers,
+  getServiceMenuMessage,
+  isOutOfScopeQuestion,
+  getOutOfScopeMessage,
+  isHumanRequest,
+  isPauseIntent,
+  getPauseMessage,
+  isCancelIntent,
+  isRescheduleIntent,
+  isPriceQuestion,
+  isChangeLocationIntent,
+  isChangeDurationIntent,
+  isChangeMassageTypeIntent,
+  isAddCuppingIntent,
+  getPainAssessmentQuestion,
+  getPainFollowUpMessage,
+  calculateFinalAmount,
+  normalizeMassageType
+} from "./BookingPolicy.js";
+import { planBusinessKnowledgeReply } from "./ConversationPlanner.js";
+import { formatDateArabic } from "./DateParser.js";
+import {
+  extractBookingInfo,
+  getBookingSnapshot,
+  getClarifiedQuestion,
+  parsePeopleInfo,
+  parseGender,
+  handleAddressStep,
+  getAddressTypeQuestion,
+  getAddressDetailsQuestion,
+  getPeopleQuestion,
+  getGenderQuestion
+} from "./BookingExtractor.js";
+import { isSlotAvailable, getAvailableSlots } from "./Scheduler.js";
+
+const usersDB = new Map();
+
+async function safeSaveMessage(phone, role, message) {
+  try {
+    await saveMessageToDatabase(phone, role, message);
+  } catch (error) {
+    console.error("Message save failed:", error);
+  }
+}
+
+async function safeSaveBooking(phone, booking) {
+  try {
+    return await saveBookingToDatabase(phone, booking);
+  } catch (error) {
+    console.error("Booking save failed:", error);
+    return null;
+  }
+}
+
+async function reply(to, body) {
+  await sendMessage(to, body);
+  await safeSaveMessage(to, "assistant", body);
+}
+
+async function setMode(phone, user, mode) {
+  setConversationMode(user, mode);
+  await updateCustomerConversationMode(phone, mode);
+}
+
+function getNextMissingQuestion(current) {
+  if (!current.type) return getServiceMenuMessage();
+
+  if (current.needsPainAssessment && !current.assessmentAnswer) {
+    return getPainAssessmentQuestion();
+  }
+
+  if (current.needsAssessment && !current.assessmentAnswer) {
+    return current.assessmentQuestion || "وش المشكلة أو الهدف من الجلسة؟";
+  }
+
+  if (!current.duration) return "كم المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟";
+
+  if (!current.upsellAsked) {
+    return `تحب تضيف شيء على الجلسة؟
+
+1️⃣ لا، كمل الحجز
+2️⃣ إضافة حجامة
+3️⃣ إضافة ديكور`;
+  }
+
+  if (current.askingPeopleCount) return "كم عدد الأشخاص للجلسة؟";
+  if (!current.peopleCount) return getPeopleQuestion();
+  if (!current.customerGender) return getGenderQuestion();
+
+  if (!current.bookingDate) {
+    return "أي يوم تحب الموعد؟ مثال: اليوم، بكرة، الخميس الجاي.";
+  }
+
+  if (!current.time) return "متى تحب الموعد؟ 🕐 مثال: 6pm أو ٦ الليل";
+  if (!current.location) return "ارسل موقعك من قوقل ماب 📍";
+  if (!current.addressType) return getAddressTypeQuestion();
+  if (!current.addressDetails) return getAddressDetailsQuestion(current);
+
+  return null;
+}
+
+function getNextBookingPrompt(current) {
+  const q = getNextMissingQuestion(current);
+  return q
+    ? `\n\nعشان أكمل الحجز:\n${q}`
+    : "\n\nإذا التفاصيل صحيحة، أقدر أرسل لك تأكيد الحجز.";
+}
+
+function buildConfirmationMessage(current) {
+  const addOnsText = current.addOns?.length
+    ? current.addOns.join("، ")
+    : "لا يوجد";
+
+  return `تأكيد الحجز 👇
+
+💆 ${current.type}
+📝 ملاحظات الحالة: ${current.assessmentAnswer || "لا يوجد"}
+⏱ ${current.duration} دقيقة
+👥 عدد الأشخاص: ${current.peopleCount || 1}
+👤 نوع العميل: ${current.customerGender === "male" ? "رجال" : "نساء"}
+🧑‍⚕️ المعالج: ${current.therapistGender === "male" ? "أخصائي" : "أخصائية"}
+🎁 نوع الحجز: ${current.bookingFor || "نفس العميل"}
+➕ الإضافات: ${addOnsText}
+📅 ${formatDateArabic(current.bookingDate)}
+🕐 ${current.time}
+📍 ${current.location}
+🏠 ${current.addressDetails}
+💰 المبلغ: ${calculateFinalAmount(current)} ريال
+
+إذا كل شيء مناسب اكتب: نعم
+وإذا تبغى نعدل اكتب: لا`;
+}
+
+function getDurationFromText(text) {
+  const match = text.match(/\d+/);
+  if (!match) return null;
+
+  const duration = Number(match[0]);
+  return [60, 75, 90, 120].includes(duration) ? duration : null;
+}
+
+function getBookingUpdateSummary(booking) {
+  return `تم التعديل ✅
+
+💆 ${booking.type}
+⏱ ${booking.duration} دقيقة
+📅 ${formatDateArabic(booking.bookingDate)}
+🕐 ${booking.time}
+📍 ${booking.location}
+🏠 ${booking.addressDetails}
+💰 المبلغ: ${booking.amountPaid} ريال`;
+}
+
+async function updateExistingBookingAmount(booking) {
+  booking.amountPaid = calculateFinalAmount(booking);
+  await updateBookingFieldsInDatabase(booking.dbId || booking.id, {
+    amount_paid: booking.amountPaid
+  });
+}
+
+async function handleExistingBookingNaturalRequest({
+  from,
+  user,
+  current,
+  text,
+  activeBooking
+}) {
+  if (!activeBooking) return false;
+
+  if (current.changingExistingField === "duration") {
+    const duration = getDurationFromText(text);
+
+    if (!duration) {
+      await reply(from, "كم تبغى تكون المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟");
+      return true;
+    }
+
+    activeBooking.duration = duration;
+    await updateExistingBookingAmount(activeBooking);
+
+    await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
+      duration,
+      amount_paid: activeBooking.amountPaid
+    });
+
+    current.changingExistingField = null;
+    await reply(from, getBookingUpdateSummary(activeBooking));
+    return true;
+  }
+
+  if (current.changingExistingField === "massage_type") {
+    const selectedMassage = normalizeMassageType(text);
+
+    if (!selectedMassage) {
+      await reply(from, getServiceMenuMessage());
+      return true;
+    }
+
+    activeBooking.type = selectedMassage.name;
+
+    await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
+      massage_type: activeBooking.type
+    });
+
+    current.changingExistingField = null;
+    await reply(from, getBookingUpdateSummary(activeBooking));
+    return true;
+  }
+
+  if (current.changingExistingField === "location") {
+    if (!current.location) {
+      await reply(from, "ارسل الموقع الجديد من قوقل ماب 📍");
+      return true;
+    }
+
+    current.changingExistingField = "address_type";
+    await reply(from, getAddressTypeQuestion());
+    return true;
+  }
+
+  if (current.changingExistingField === "address_type") {
+    if (!handleAddressStep(text, current)) {
+      await reply(from, getAddressTypeQuestion());
+      return true;
+    }
+
+    current.changingExistingField = "address_details";
+    await reply(from, getAddressDetailsQuestion(current));
+    return true;
+  }
+
+  if (current.changingExistingField === "address_details") {
+    if (!text || text.length < 2) {
+      await reply(from, getAddressDetailsQuestion(current));
+      return true;
+    }
+
+    current.addressDetails = text;
+
+    activeBooking.location = current.location;
+    activeBooking.addressType = current.addressType;
+    activeBooking.addressDetails = current.addressDetails;
+
+    await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
+      location_link: activeBooking.location,
+      address_type: activeBooking.addressType,
+      address_details: activeBooking.addressDetails
+    });
+
+    current.changingExistingField = null;
+    current.location = null;
+    current.addressType = null;
+    current.addressDetails = null;
+
+    await reply(from, getBookingUpdateSummary(activeBooking));
+    return true;
+  }
+
+  if (isRescheduleIntent(text)) {
+    current.reschedulingBookingId = activeBooking.id;
+    current.time = null;
+    current.bookingDate = null;
+
+    await reply(from, "أكيد 👍 اكتب اليوم والوقت الجديد. مثال: بكرة 6pm أو الخميس الجاي ٨ الليل");
+    return true;
+  }
+
+  if (isCancelIntent(text)) {
+    current.pendingCancelBookingId = activeBooking.id;
+
+    await reply(
+      from,
+      `أكيد، تبغى تلغي الحجز؟
+
+💆 ${activeBooking.type}
+📅 ${formatDateArabic(activeBooking.bookingDate)}
+🕐 ${activeBooking.time}
+
+اكتب نعم للتأكيد أو لا للإبقاء على الحجز.`
+    );
+    return true;
+  }
+
+  if (isChangeLocationIntent(text)) {
+    current.changingExistingField = "location";
+    current.location = null;
+    current.addressType = null;
+    current.addressDetails = null;
+
+    await reply(from, "أكيد، ارسل الموقع الجديد من قوقل ماب 📍");
+    return true;
+  }
+
+  if (isChangeDurationIntent(text)) {
+    const duration = getDurationFromText(text);
+
+    if (duration) {
+      activeBooking.duration = duration;
+      await updateExistingBookingAmount(activeBooking);
+
+      await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
+        duration,
+        amount_paid: activeBooking.amountPaid
+      });
+
+      await reply(from, getBookingUpdateSummary(activeBooking));
+      return true;
+    }
+
+    current.changingExistingField = "duration";
+    await reply(from, "كم تبغى تكون المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟");
+    return true;
+  }
+
+  const selectedMassage = normalizeMassageType(text);
+
+  if (isChangeMassageTypeIntent(text) || selectedMassage) {
+    if (selectedMassage) {
+      activeBooking.type = selectedMassage.name;
+
+      await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
+        massage_type: activeBooking.type
+      });
+
+      await reply(from, getBookingUpdateSummary(activeBooking));
+      return true;
+    }
+
+    current.changingExistingField = "massage_type";
+    await reply(from, getServiceMenuMessage());
+    return true;
+  }
+
+  if (isAddCuppingIntent(text)) {
+    activeBooking.addOns = activeBooking.addOns || [];
+
+    if (!activeBooking.addOns.includes("حجامة")) {
+      activeBooking.addOns.push("حجامة");
+    }
+
+    activeBooking.amountPaid = calculateFinalAmount(activeBooking);
+
+    await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
+      add_ons: activeBooking.addOns,
+      amount_paid: activeBooking.amountPaid
+    });
+
+    await reply(
+      from,
+      `تمت إضافة الحجامة ✅
+
+راح تضيف تقريباً 15 دقيقة على الموعد.
+وقيمتها الإضافية 35 ريال.
+
+المجموع الجديد: ${activeBooking.amountPaid} ريال`
+    );
+    return true;
+  }
+
+  return false;
+}
+
+export async function handleIncomingMessage(from, msg) {
+  const rawText = (msg.Body || "").trim().toLowerCase();
+  const text = normalizeArabicNumbers(rawText);
+
+  await safeSaveMessage(from, "customer", rawText);
+
+  let user = usersDB.get(from);
+
+  if (!user) {
+    user = await loadUserStateFromDatabase(from);
+    if (!user) user = createNewUser();
+    usersDB.set(from, user);
+  }
+
+  let current = user.current;
+  let justStarted = false;
+
+  if (text === "/ai") {
+    await setMode(from, user, "ai");
+    current.outOfScopeCount = 0;
+    await reply(from, "تمام، رجعت المحادثة للمساعد الآلي ونكمل معك 👍");
+    return;
+  }
+
+  if (!current.started) {
+    current.started = true;
+    current.mode = current.mode || "ai";
+    justStarted = true;
+
+    await sendFirstTimePromo(from, user);
+
+    const active = getActiveBooking(user);
+
+    if (
+      active &&
+      !isCancelIntent(text) &&
+      !isRescheduleIntent(text) &&
+      !isChangeLocationIntent(text) &&
+      !isChangeDurationIntent(text) &&
+      !isChangeMassageTypeIntent(text) &&
+      !isAddCuppingIntent(text) &&
+      !text.includes("حجز جديد") &&
+      !text.includes("new booking")
+    ) {
+      await reply(
+        from,
+        `عندك حجز قائم معنا:
+
+💆 ${active.type}
+📅 ${formatDateArabic(active.bookingDate)}
+🕐 ${active.time}
+📍 ${active.location}
+
+هل رسالتك بخصوص هذا الحجز؟
+1️⃣ نعم، بخصوص حجزي
+2️⃣ لا، أبغى حجز جديد`
+      );
+
+      current.awaitingExistingBookingChoice = true;
+      return;
+    }
+  }
+
+  const beforeSilentSnapshot = getBookingSnapshot(current);
+  extractBookingInfo(text, msg, current);
+  const afterSilentSnapshot = getBookingSnapshot(current);
+
+  if (isHumanRequest(text)) {
+    await setMode(from, user, "human");
+
+    await saveLearningCase({
+      phone: from,
+      customerMessage: rawText,
+      handoffReason: "customer_requested_human",
+      extractedBookingInfo: current
+    });
+
+    await reply(from, "تمام، بحولك للموظف المختص 👍\nبيتم الرد عليك قريباً.");
+    return;
+  }
+
+  if (isHumanMode(user)) {
+    console.log("Human mode active. AI silent.", {
+      changed: beforeSilentSnapshot !== afterSilentSnapshot,
+      current
+    });
+    return;
+  }
+
+  if (text.includes("حجز جديد") || text.includes("new booking")) {
+    user.current = { started: true, mode: "ai" };
+    current = user.current;
+    await updateCustomerConversationMode(from, "ai");
+    await reply(from, getServiceMenuMessage());
+    return;
+  }
+
+  if (current.awaitingExistingBookingChoice) {
+    const active = getActiveBooking(user);
+
+    const handled = await handleExistingBookingNaturalRequest({
+      from,
+      user,
+      current,
+      text,
+      activeBooking: active
+    });
+
+    if (handled) {
+      current.awaitingExistingBookingChoice = false;
+      current.existingBookingContext = true;
+      return;
+    }
+
+    if (text.includes("1") || text.includes("نعم") || text.includes("yes")) {
+      current.awaitingExistingBookingChoice = false;
+      current.existingBookingContext = true;
+
+      await reply(
+        from,
+        `تمام 👍
+تقدر تكتب بشكل طبيعي مثل:
+- أبغى أغير الوقت
+- غير الموقع
+- أضف حجامة
+- غير النوع إلى أحجار ساخنة
+- إلغاء الحجز`
+      );
+      return;
+    }
+
+    if (text.includes("2") || text.includes("جديد") || text.includes("new")) {
+      user.current = { started: true, mode: "ai" };
+      current = user.current;
+      await updateCustomerConversationMode(from, "ai");
+      await reply(from, getServiceMenuMessage());
+      return;
+    }
+
+    await reply(from, "اكتب 1 إذا بخصوص حجزك الحالي، أو 2 لحجز جديد. وإذا تبغى تعدل الحجز اكتب طلبك بشكل طبيعي.");
+    return;
+  }
+
+  const activeBooking = getActiveBooking(user);
+
+  if (activeBooking && current.existingBookingContext) {
+    const handled = await handleExistingBookingNaturalRequest({
+      from,
+      user,
+      current,
+      text,
+      activeBooking
+    });
+
+    if (handled) return;
+  }
+
+  if (isRescheduleIntent(text) && activeBooking) {
+    current.reschedulingBookingId = activeBooking.id;
+    current.time = null;
+    current.bookingDate = null;
+    await reply(from, "أكيد 👍 اكتب اليوم والوقت الجديد. مثال: بكرة 6pm أو الخميس الجاي ٨ الليل");
+    return;
+  }
+
+  if (current.reschedulingBookingId) {
+    const booking = user.bookings.find((b) => b.id === current.reschedulingBookingId);
+
+    const newDate = current.bookingDate || booking.bookingDate;
+    const newTime = current.time;
+
+    if (!newTime) {
+      await reply(from, "ما فهمت الوقت الجديد. اكتب مثل: بكرة 6pm أو ٨ الليل");
+      return;
+    }
+
+    if (!isSlotAvailable(usersDB, newDate, newTime, booking.therapistGender, booking.peopleCount)) {
+      const options = getAvailableSlots(
+        usersDB,
+        newDate,
+        booking.therapistGender,
+        booking.peopleCount
+      ).join("، ");
+
+      await reply(from, `هذا الوقت غير متاح حالياً.
+الأوقات المتاحة: ${options}`);
+      return;
+    }
+
+    booking.bookingDate = newDate;
+    booking.time = newTime;
+    booking.status = "rescheduled";
+
+    await updateBookingDateTimeInDatabase(booking.dbId || booking.id, newDate, newTime);
+
+    current.reschedulingBookingId = null;
+    current.time = null;
+    current.bookingDate = null;
+
+    await reply(
+      from,
+      `تم تغيير الموعد ✅
+
+📅 ${formatDateArabic(newDate)}
+🕐 ${newTime}`
+    );
+    return;
+  }
+
+  if (isPauseIntent(text) && !current.awaitingConfirm) {
+    await setMode(from, user, "paused");
+    await reply(from, getPauseMessage());
+    return;
+  }
+
+  if (current.mode === "paused") {
+    await setMode(from, user, "ai");
+  }
+
+  if (current.awaitingConfirm) {
+    if (text.includes("نعم") || text.includes("yes")) {
+      if (
+        !isSlotAvailable(
+          usersDB,
+          current.bookingDate,
+          current.time,
+          current.therapistGender,
+          current.peopleCount
+        )
+      ) {
+        const options = getAvailableSlots(
+          usersDB,
+          current.bookingDate,
+          current.therapistGender,
+          current.peopleCount
+        ).join("، ");
+
+        current.time = null;
+        current.awaitingConfirm = false;
+
+        await reply(
+          from,
+          `المعذرة، الوقت صار غير متاح.
+الأوقات المتاحة: ${options}
+
+وش الوقت المناسب لك؟`
+        );
+        return;
+      }
+
+      const localBooking = {
+        id: `mock_${Date.now()}`,
+        status: "confirmed",
+        type: current.type,
+        assessmentAnswer: current.assessmentAnswer || null,
+        duration: current.duration,
+        peopleCount: current.peopleCount || 1,
+        customerGender: current.customerGender,
+        therapistGender: current.therapistGender,
+        bookingFor: current.bookingFor || "نفس العميل",
+        giftCard: current.giftCard || false,
+        addOns: current.addOns || [],
+        bookingDate: current.bookingDate,
+        time: current.time,
+        location: current.location,
+        addressType: current.addressType,
+        addressDetails: current.addressDetails,
+        amountPaid: calculateFinalAmount(current),
+        date: new Date().toISOString()
+      };
+
+      const dbBooking = await safeSaveBooking(from, localBooking);
+      localBooking.dbId = dbBooking?.id || null;
+      localBooking.id = dbBooking?.id || localBooking.id;
+
+      user.bookings.push(localBooking);
+
+      await reply(
+        from,
+        `تم الحجز ✅
+
+💆 ${localBooking.type}
+⏱ ${localBooking.duration} دقيقة
+👥 عدد الأشخاص: ${localBooking.peopleCount}
+🧑‍⚕️ المعالج: ${localBooking.therapistGender === "male" ? "أخصائي" : "أخصائية"}
+📅 ${formatDateArabic(localBooking.bookingDate)}
+🕐 ${localBooking.time}
+📍 ${localBooking.location}
+🏠 ${localBooking.addressDetails}
+💰 المبلغ: ${localBooking.amountPaid} ريال
+
+إذا حبيت تحجز جلسة جديدة، اكتب: حجز جديد`
+      );
+
+      user.current = { mode: "ai" };
+      await updateCustomerConversationMode(from, "ai");
+      return;
+    }
+
+    if (text.includes("لا") || text.includes("no")) {
+      current.awaitingConfirm = false;
+      await reply(from, "تمام 👍 وش تبغى نعدل في الحجز؟");
+      return;
+    }
+
+    await reply(from, "إذا كل شيء مناسب اكتب نعم، وإذا تبغى نعدل اكتب لا.");
+    return;
+  }
+
+  const beforeSnapshot = getBookingSnapshot(current);
+
+  if (current.location && !current.addressType) {
+    if (handleAddressStep(text, current)) {
+      if (!current.addressDetails) {
+        await reply(from, getAddressDetailsQuestion(current));
+        return;
+      }
+    } else {
+      await reply(from, getAddressTypeQuestion());
+      return;
+    }
+  }
+
+  if (current.location && current.addressType && !current.addressDetails) {
+    if (!handleAddressStep(text, current)) {
+      await reply(from, getClarifiedQuestion(getAddressDetailsQuestion(current)));
+      return;
+    }
+  }
+
+  if (current.upsellAsked && !current.upsellDone) {
+    if (text.includes("1") || text.includes("لا") || text.includes("كمل")) {
+      current.upsellDone = true;
+    } else if (text.includes("2") || text.includes("حجام")) {
+      current.addOns = current.addOns || [];
+      if (!current.addOns.includes("حجامة")) current.addOns.push("حجامة");
+      current.upsellDone = true;
+    } else if (text.includes("3") || text.includes("ديكور")) {
+      current.addOns = current.addOns || [];
+      if (!current.addOns.includes("ديكور")) current.addOns.push("ديكور");
+      current.upsellDone = true;
+    } else {
+      await reply(
+        from,
+        getClarifiedQuestion(`اختر من الخيارات:
+
+1️⃣ لا، كمل الحجز
+2️⃣ إضافة حجامة
+3️⃣ إضافة ديكور`)
+      );
+      return;
+    }
+  }
+
+  if (current.askingPeopleCount && !current.peopleCount) {
+    const num = text.match(/\d+/);
+    const count = num ? Number(num[0]) : null;
+
+    if (!count || count < 1 || count > 10) {
+      await reply(from, getClarifiedQuestion("كم عدد الأشخاص؟ اكتب رقم مثل 2 أو 3."));
+      return;
+    }
+
+    current.peopleCount = count;
+    current.bookingFor = count === 1 ? "نفس العميل" : "أكثر من شخص";
+    current.askingPeopleCount = false;
+  }
+
+  if (current.peopleCount && current.duration && !current.customerGender && current.upsellDone) {
+    parseGender(text, current);
+  }
+
+  if (current.duration && !current.peopleCount) {
+    parsePeopleInfo(text, current);
+  }
+
+  if (current.needsPainAssessment && !current.assessmentAnswer) {
+    if (
+      text.length > 8 &&
+      !text.includes("حجز") &&
+      !isPriceQuestion(text) &&
+      !normalizeMassageType(text)
+    ) {
+      current.assessmentAnswer = text;
+      current.needsPainAssessment = false;
+      await reply(from, getPainFollowUpMessage(text));
+    } else {
+      await reply(from, getClarifiedQuestion(getPainAssessmentQuestion()));
+      return;
+    }
+  }
+
+  const plannedBusinessReply = planBusinessKnowledgeReply({
+    text,
+    current,
+    getNextMissingQuestion
+  });
+
+  if (plannedBusinessReply) {
+    current.outOfScopeCount = 0;
+    await reply(from, plannedBusinessReply);
+    return;
+  }
+
+  if (isOutOfScopeQuestion(text)) {
+    current.outOfScopeCount = (current.outOfScopeCount || 0) + 1;
+
+    if (current.outOfScopeCount >= 2) {
+      await setMode(from, user, "human");
+
+      await saveLearningCase({
+        phone: from,
+        customerMessage: rawText,
+        handoffReason: "repeated_out_of_scope",
+        extractedBookingInfo: current
+      });
+
+      await reply(
+        from,
+        "يبدو أن استفسارك يحتاج أحد من فريقنا. بحول المحادثة لموظف، وبيرد عليك بأقرب وقت 👍"
+      );
+      return;
+    }
+
+    await reply(from, getOutOfScopeMessage());
+    return;
+  }
+
+  if (current.needsAssessment && !current.assessmentAnswer && current.type) {
+    if (!normalizeMassageType(text) && text.length > 2 && !isPriceQuestion(text)) {
+      current.assessmentAnswer = text;
+      current.needsAssessment = false;
+    }
+  }
+
+  if (
+    current.time &&
+    current.bookingDate &&
+    current.therapistGender &&
+    !isSlotAvailable(
+      usersDB,
+      current.bookingDate,
+      current.time,
+      current.therapistGender,
+      current.peopleCount || 1
+    )
+  ) {
+    const options = getAvailableSlots(
+      usersDB,
+      current.bookingDate,
+      current.therapistGender,
+      current.peopleCount || 1
+    ).join("، ");
+
+    current.time = null;
+
+    await reply(
+      from,
+      `هذا الوقت غير متاح حالياً.
+الأوقات المتاحة: ${options}
+
+وش الوقت المناسب لك؟`
+    );
+    return;
+  }
+
+  const afterSnapshot = getBookingSnapshot(current);
+  const learnedSomething = beforeSnapshot !== afterSnapshot;
+
+  const nextQuestion = getNextMissingQuestion(current);
+
+  if (nextQuestion) {
+    if (
+      current.type &&
+      current.duration &&
+      !current.upsellAsked &&
+      !current.needsAssessment &&
+      !current.needsPainAssessment
+    ) {
+      current.upsellAsked = true;
+    }
+
+    await reply(
+      from,
+      learnedSomething || justStarted ? nextQuestion : getClarifiedQuestion(nextQuestion)
+    );
+    return;
+  }
+
+  current.awaitingConfirm = true;
+  await reply(from, buildConfirmationMessage(current));
+}
