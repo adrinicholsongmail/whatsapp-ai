@@ -59,9 +59,9 @@ test("handoff alert identifies the WhatsApp profile and opens the customer chat"
     lastMessage: "I need help changing my booking.",
     category: "customer request"
   });
-  assert.match(body, /Aisha \\(\\+966500000010\\)/);
-  assert.match(body, /Customer message: "I need help changing my booking\\."/);
-  assert.match(body, /https:\\/\\/wa\\.me\\/966500000010/);
-  assert.match(body, /!reply \\+966500000010 \\| your message/);
-  assert.match(body, /!return \\+966500000010/);
+  assert.ok(body.includes("Aisha (+966500000010)"));
+  assert.ok(body.includes('Customer message: "I need help changing my booking."'));
+  assert.ok(body.includes("https://wa.me/966500000010"));
+  assert.ok(body.includes("!reply +966500000010 | your message"));
+  assert.ok(body.includes("!return +966500000010"));
 });
