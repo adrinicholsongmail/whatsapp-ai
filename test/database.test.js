@@ -4,12 +4,15 @@ import {
   loadUserStateFromDatabase,
   saveConversationState,
   getAllActiveBookings,
+  saveBookingToDatabase,
+  updateBookingDateTimeInDatabase,
   setDatabaseClientForTests
 } from "../modules/database.js";
 import { handleIncomingMessage } from "../modules/bookingEngine.js";
 
-function createFakeSupabase() {
+function createFakeSupabase(rpcError = null) {
   const tables = { customers: [], bookings: [], messages: [] };
+  const rpcCalls = [];
 
   class Query {
     constructor(table) {
@@ -48,7 +51,17 @@ function createFakeSupabase() {
     }
   }
 
-  return { tables, client: { from: (table) => new Query(table) } };
+  return {
+    tables,
+    rpcCalls,
+    client: {
+      from: (table) => new Query(table),
+      async rpc(name, args) {
+        rpcCalls.push({ name, args });
+        return { data: { id: "booking-from-rpc" }, error: rpcError };
+      }
+    }
+  };
 }
 
 test("conversation state is stored and restored between independent loads", async () => {
@@ -103,6 +116,61 @@ test("separate webhook calls reload the same persisted customer session", async 
     assert.equal(tables.customers.length, 1);
     assert.equal(tables.customers[0].conversation_state.started, true);
     assert.equal(tables.messages.length, 4);
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("booking creation and rescheduling use atomic Supabase database functions", async () => {
+  const { rpcCalls, client } = createFakeSupabase();
+  setDatabaseClientForTests(client);
+  try {
+    const booking = await saveBookingToDatabase("whatsapp:+966500000003", {
+      status: "confirmed",
+      type: "relaxation",
+      duration: 90,
+      peopleCount: 1,
+      customerGender: "female",
+      therapistGender: "female",
+      bookingDate: "2026-12-02",
+      time: "14:00",
+      amountPaid: 200
+    });
+    assert.equal(booking.id, "booking-from-rpc");
+    assert.equal(rpcCalls[0].name, "create_booking_if_available");
+    assert.equal(rpcCalls[0].args.p_booking_time, "14:00");
+
+    await updateBookingDateTimeInDatabase("booking-id", "2026-12-03", "15:00", "whatsapp:+966500000003");
+    assert.equal(rpcCalls[1].name, "reschedule_booking_if_available");
+    assert.equal(rpcCalls[1].args.p_phone, "whatsapp:+966500000003");
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("missing Supabase configuration fails closed instead of creating memory-only state", async () => {
+  setDatabaseClientForTests(null);
+  await assert.rejects(
+    loadUserStateFromDatabase("whatsapp:+966500000004"),
+    (error) => error.code === "DATABASE_NOT_CONFIGURED"
+  );
+});
+
+test("database booking conflicts are surfaced as a slot-unavailable result", async () => {
+  const { client } = createFakeSupabase({ code: "23P01", message: "Requested time is no longer available" });
+  setDatabaseClientForTests(client);
+  try {
+    await assert.rejects(
+      saveBookingToDatabase("whatsapp:+966500000005", {
+        type: "relaxation",
+        duration: 60,
+        peopleCount: 1,
+        therapistGender: "female",
+        bookingDate: "2026-12-02",
+        time: "14:00"
+      }),
+      (error) => error.code === "SLOT_UNAVAILABLE"
+    );
   } finally {
     setDatabaseClientForTests(null);
   }
