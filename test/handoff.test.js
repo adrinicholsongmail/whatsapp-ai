@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAuthorizedStaff, parseStaffCommand, sendHandoffAlert } from "../modules/HandoffManager.js";
+import { isAuthorizedStaff, parseStaffCommand, sendHandoffAlert, formatHandoffAlert } from "../modules/HandoffManager.js";
 
 test("staff commands require an explicit phone number and command shape", () => {
   const oldStaff = process.env.HANDOFF_STAFF_WHATSAPP;
