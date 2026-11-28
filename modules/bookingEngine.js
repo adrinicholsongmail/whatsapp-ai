@@ -24,7 +24,6 @@ import {
   normalizeArabicNumbers,
   getServiceMenuMessage,
   isOutOfScopeQuestion,
-  getOutOfScopeMessage,
   isHumanRequest,
   isPauseIntent,
   getPauseMessage,
@@ -417,6 +416,34 @@ async function processIncomingMessage(from, msg, user) {
 
   let current = user.current;
   let justStarted = false;
+
+  const arabicMessage = /[\u0600-\u06ff]/.test(rawText);
+  if (!isHumanMode(user) && (current.complaintDetailsPending || /\b(complaint|refund|overcharged|no.show|charged twice|unprofessional|never (?:came|arrived)|therapist (?:is|was) late)\b|شكوى|اشتكي|أشتكي|استرجاع|استرداد|خصموا مرتين|ما وصل(?:ت)?|تأخر(?:ت)? الأخصائي/i.test(text))) {
+    if (!current.complaintDetailsPending) {
+      current.complaintDetailsPending = rawText;
+      await reply(from, arabicMessage
+        ? "آسفين على اللي صار. ممكن ترسل تفاصيل المشكلة وتاريخ الموعد؟ بنراجعها ونرجع لك."
+        : "Sorry about your experience. Please share what happened and your appointment date so we can check and get back to you.");
+      return;
+    }
+    if (!rawText) return;
+    const saved = await saveLearningCase({
+      phone: from,
+      customerMessage: current.complaintDetailsPending + "\n" + rawText,
+      handoffReason: "complaint_requires_verification",
+      category: "complaint"
+    });
+    if (!saved) throw new Error("Could not save complaint for review.");
+    await setMode(from, user, "human");
+    delete current.complaintDetailsPending;
+    await reply(from, arabicMessage ? "وصلت التفاصيل، بنراجعها ونرجع لك." : "Thanks for the details. We’ll review them and get back to you.");
+    return;
+  }
+
+  if (!isHumanMode(user) && isOutOfScopeQuestion(text)) {
+    await reply(from, arabicMessage ? "نقدر نساعدك بخدمات المساج والحجوزات فقط." : "I can help with Revive massage services and bookings.");
+    return;
+  }
 
   if (text === "/ai") {
     await setMode(from, user, "ai");
@@ -853,30 +880,6 @@ async function processIncomingMessage(from, msg, user) {
     }
 
     await reply(from, aiResult.reply);
-    return;
-  }
-
-  if (isOutOfScopeQuestion(text)) {
-    current.outOfScopeCount = (current.outOfScopeCount || 0) + 1;
-
-    if (current.outOfScopeCount >= 2) {
-      await setMode(from, user, "human");
-
-      await saveLearningCase({
-        phone: from,
-        customerMessage: rawText,
-        handoffReason: "repeated_out_of_scope",
-        extractedBookingInfo: current
-      });
-
-      await reply(
-        from,
-        "يبدو أن استفسارك يحتاج أحد من فريقنا. بحول المحادثة لموظف، وبيرد عليك بأقرب وقت 👍"
-      );
-      return;
-    }
-
-    await reply(from, getOutOfScopeMessage());
     return;
   }
 
