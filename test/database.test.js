@@ -6,6 +6,7 @@ import {
   getAllActiveBookings,
   setDatabaseClientForTests
 } from "../modules/database.js";
+import { handleIncomingMessage } from "../modules/bookingEngine.js";
 
 function createFakeSupabase() {
   const tables = { customers: [], bookings: [], messages: [] };
@@ -84,6 +85,24 @@ test("active bookings come from the database query, scoped to the requested day"
     assert.equal(bookings.length, 1);
     assert.equal(bookings[0].id, "booking-1");
     assert.equal(bookings[0].time, "14:00");
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("separate webhook calls reload the same persisted customer session", async () => {
+  const { tables, client } = createFakeSupabase();
+  setDatabaseClientForTests(client);
+  try {
+    const phone = "whatsapp:+966500000002";
+    await handleIncomingMessage(phone, { Body: "Hello" });
+    const stateAfterFirstMessage = tables.customers[0].conversation_state;
+    assert.equal(stateAfterFirstMessage.started, true);
+
+    await handleIncomingMessage(phone, { Body: "I want to book" });
+    assert.equal(tables.customers.length, 1);
+    assert.equal(tables.customers[0].conversation_state.started, true);
+    assert.equal(tables.messages.length, 4);
   } finally {
     setDatabaseClientForTests(null);
   }
