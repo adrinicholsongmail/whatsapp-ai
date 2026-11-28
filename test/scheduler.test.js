@@ -21,3 +21,13 @@ test("scheduler counts confirmed demand against the gender capacity", () => {
   assert.equal(isSlotAvailable(users, "2026-12-01", "14:00", "female"), false);
   assert.equal(isSlotAvailable(users, "2026-12-01", "14:00", "male"), true);
 });
+
+test("scheduler blocks duration overlaps, but allows back-to-back non-overlapping sessions", () => {
+  const users = new Map([
+    ["a", { bookings: [{ id: "one", status: "confirmed", bookingDate: "2026-12-01", time: "14:00", duration: 120, therapistGender: "female", peopleCount: 1 }] }],
+    ["b", { bookings: [{ id: "two", status: "confirmed", bookingDate: "2026-12-01", time: "14:00", duration: 120, therapistGender: "female", peopleCount: 1 }] }]
+  ]);
+  assert.equal(isSlotAvailable(users, "2026-12-01", "15:00", "female", 1, null, 60), false);
+  assert.equal(isSlotAvailable(users, "2026-12-01", "16:00", "female", 1, null, 60), true);
+});
+
