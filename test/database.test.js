@@ -226,3 +226,47 @@ test("home visits, therapist matching, and profile requests get short policy rep
     setDatabaseClientForTests(null);
   }
 });
+
+test("allowlisted staff can reply through the business sender and return the saved conversation to AI", async () => {
+  const { tables, client } = createFakeSupabase();
+  const customerPhone = "whatsapp:+966500000010";
+  const staffPhone = "whatsapp:+966500000011";
+  tables.customers.push({
+    id: "customer-handoff",
+    phone: customerPhone,
+    conversation_mode: "human",
+    conversation_state: { mode: "human", started: true, type: "relaxation", duration: 60, humanHandoffCaseId: "case-handoff" }
+  });
+  tables.ai_learning_cases.push({ id: "case-handoff", phone: customerPhone, human_response: null });
+  setDatabaseClientForTests(client);
+  const oldStaff = process.env.HANDOFF_STAFF_WHATSAPP;
+  const oldUseTwilio = process.env.USE_TWILIO;
+  const oldNodeEnv = process.env.NODE_ENV;
+  process.env.HANDOFF_STAFF_WHATSAPP = "+966500000011";
+  process.env.USE_TWILIO = "false";
+  process.env.NODE_ENV = "test";
+  try {
+    await handleIncomingMessage("whatsapp:+966500000099", { Body: "!return +966500000010" });
+    assert.equal(tables.customers[0].conversation_mode, "human");
+
+    await handleIncomingMessage(staffPhone, {
+      Body: "!reply +966500000010 | I confirmed the price with the coordinator."
+    });
+    assert.equal(tables.customers[0].conversation_mode, "human");
+    assert.equal(tables.ai_learning_cases[0].human_response, "I confirmed the price with the coordinator.");
+    assert.equal(tables.messages.at(-1).message, "I confirmed the price with the coordinator.");
+
+    await handleIncomingMessage(staffPhone, { Body: "!return +966500000010" });
+    assert.equal(tables.customers[0].conversation_mode, "ai");
+    assert.equal(tables.customers[0].conversation_state.type, "relaxation");
+    assert.equal(tables.customers[0].conversation_state.duration, 60);
+  } finally {
+    setDatabaseClientForTests(null);
+    if (oldStaff === undefined) delete process.env.HANDOFF_STAFF_WHATSAPP;
+    else process.env.HANDOFF_STAFF_WHATSAPP = oldStaff;
+    if (oldUseTwilio === undefined) delete process.env.USE_TWILIO;
+    else process.env.USE_TWILIO = oldUseTwilio;
+    if (oldNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = oldNodeEnv;
+  }
+});

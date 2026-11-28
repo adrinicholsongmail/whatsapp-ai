@@ -1,6 +1,7 @@
 // modules/BookingEngine.js
 
 import { sendMessage } from "./twilioClient.js";
+import { sendHandoffAlert, handleStaffCommand } from "./HandoffManager.js";
 import {
   saveBookingToDatabase,
   saveMessageToDatabase,
@@ -195,17 +196,21 @@ function getBookingUpdateSummary(booking) {
 
 async function handoffForPriceReview(from, user, text, current) {
   await setMode(from, user, "human");
-  await saveLearningCase({
+  const learningCase = await saveLearningCase({
     phone: from,
     customerMessage: text,
     handoffReason: "price_not_verified",
     extractedBookingInfo: getBookingSnapshot(current),
     category: "pricing"
   });
+  current.humanHandoffCaseId = learningCase?.id || null;
+  const notified = await sendHandoffAlert({ customerPhone: from, reason: "price_not_verified", category: "pricing" });
   const isArabic = /[\u0600-\u06ff]/.test(text);
   await reply(from, isArabic
     ? "أراجع السعر الدقيق مع المنسقة وأرجع لك قبل تأكيد الحجز."
-    : "I'll confirm the exact price with our coordinator before finalizing your booking.");
+    : notified
+      ? "I've alerted our coordinator to confirm the price. They'll reply here."
+      : "I've saved this for coordinator review. Our team will follow up here.");
 }
 
 async function handleExistingBookingNaturalRequest({
@@ -438,6 +443,8 @@ async function processIncomingMessage(from, msg, user) {
     });
     if (!saved) throw new Error("Could not save complaint for review.");
     await setMode(from, user, "human");
+    current.humanHandoffCaseId = saved.id;
+    await sendHandoffAlert({ customerPhone: from, reason: "complaint_requires_verification", category: "complaint" });
     delete current.complaintDetailsPending;
     await reply(from, arabicMessage ? "وصلت التفاصيل، بنراجعها ونرجع لك." : "Thanks for the details. We’ll review them and get back to you.");
     return;
@@ -462,13 +469,6 @@ async function processIncomingMessage(from, msg, user) {
 
   if (!isHumanMode(user) && isOutOfScopeQuestion(text)) {
     await reply(from, arabicMessage ? "نقدر نساعدك بخدمات المساج والحجوزات فقط." : "I can help with Revive massage services and bookings.");
-    return;
-  }
-
-  if (text === "/ai") {
-    await setMode(from, user, "ai");
-    current.outOfScopeCount = 0;
-    await reply(from, "تمام، رجعت المحادثة للمساعد الآلي ونكمل معك 👍");
     return;
   }
 
@@ -545,15 +545,18 @@ async function processIncomingMessage(from, msg, user) {
 
   if (isHumanRequest(text)) {
     await setMode(from, user, "human");
-
-    await saveLearningCase({
+    const learningCase = await saveLearningCase({
       phone: from,
       customerMessage: rawText,
       handoffReason: "customer_requested_human",
-      extractedBookingInfo: current
+      extractedBookingInfo: current,
+      category: "customer_request"
     });
-
-    await reply(from, "تمام، بحولك للموظف المختص 👍\nبيتم الرد عليك قريباً.");
+    current.humanHandoffCaseId = learningCase?.id || null;
+    const notified = await sendHandoffAlert({ customerPhone: from, reason: "customer_requested_human", category: "customer request" });
+    await reply(from, notified
+      ? "I've alerted the coordinator. They'll continue with you here."
+      : "I've saved your request for the coordinator. Our team will follow up here.");
     return;
   }
 
@@ -894,7 +897,7 @@ async function processIncomingMessage(from, msg, user) {
 
     if (aiResult.handoff) {
       await setMode(from, user, "human");
-      await saveLearningCase({
+      const learningCase = await saveLearningCase({
         phone: from,
         customerMessage: rawText || text,
         aiResponseBeforeHandoff: aiResult.reply,
@@ -902,6 +905,8 @@ async function processIncomingMessage(from, msg, user) {
         extractedBookingInfo: current,
         category: "ai_fallback"
       });
+      current.humanHandoffCaseId = learningCase?.id || null;
+      await sendHandoffAlert({ customerPhone: from, reason: aiResult.reason || "ai_fallback_handoff", category: "AI review" });
     }
 
     await reply(from, aiResult.reply);
@@ -1005,6 +1010,7 @@ async function processIncomingMessage(from, msg, user) {
 }
 
 export async function handleIncomingMessage(from, msg) {
+  if (await handleStaffCommand(from, msg.Body || "")) return;
   const user = await loadUserStateFromDatabase(from);
   try {
     await processIncomingMessage(from, msg, user);

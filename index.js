@@ -18,6 +18,11 @@ app.get("/ready", (_req, res) => {
       process.env.TWILIO_AUTH_TOKEN &&
       process.env.TWILIO_WHATSAPP_NUMBER &&
       process.env.TWILIO_WEBHOOK_URL
+    ),
+    humanHandoff: Boolean(
+      process.env.HANDOFF_NOTIFICATION_TO &&
+      process.env.TWILIO_SMS_FROM &&
+      process.env.HANDOFF_STAFF_WHATSAPP
     )
   };
   const ready = Object.values(checks).every(Boolean);

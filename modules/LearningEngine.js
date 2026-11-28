@@ -40,3 +40,16 @@ export async function saveLearningCase({
 
   return data;
 }
+
+export async function recordHumanResponse(caseId, humanResponse) {
+  if (!supabase || !caseId || !humanResponse) return false;
+  const { error } = await supabase
+    .from("ai_learning_cases")
+    .update({ human_response: humanResponse })
+    .eq("id", caseId);
+  if (error) {
+    console.error("Save human handoff reply error:", error);
+    return false;
+  }
+  return true;
+}

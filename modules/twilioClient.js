@@ -40,6 +40,19 @@ export async function sendMessage(to, body) {
   return getClient().messages.create({ from: getSender(), to, body });
 }
 
+export async function sendSmsMessage(to, body) {
+  if (useMockTransport()) {
+    console.log("[MOCK] Handoff SMS notification queued.");
+    return null;
+  }
+  if (!process.env.TWILIO_SMS_FROM) {
+    const error = new Error("Twilio SMS sender is not configured.");
+    error.code = "TWILIO_SMS_NOT_CONFIGURED";
+    throw error;
+  }
+  return getClient().messages.create({ from: process.env.TWILIO_SMS_FROM, to, body });
+}
+
 export async function sendMediaMessage(to, body, mediaUrl) {
   if (!mediaUrl) return sendMessage(to, body);
   if (useMockTransport()) {
