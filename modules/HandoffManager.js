@@ -30,7 +30,22 @@ export function parseStaffCommand(body = "") {
   return null;
 }
 
-export async function sendHandoffAlert({ customerPhone, reason, category }) {
+export function formatHandoffAlert({ customerPhone, customerName, lastMessage, reason, category }) {
+  const digits = cleanPhone(customerPhone).replace(/^\+/, "");
+  const customer = cleanPhone(customerPhone);
+  const label = String(customerName || "").trim().slice(0, 80);
+  const message = String(lastMessage || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  return [
+    `Revive WhatsApp needs attention: ${label ? `${label} (${customer})` : customer}`,
+    `Reason: ${category || reason || "review"}`,
+    message ? `Customer message: "${message}"` : "",
+    `Open WhatsApp: https://wa.me/${digits}`,
+    `Reply: !reply ${customer} | your message`,
+    `Return to AI: !return ${customer}`
+  ].filter(Boolean).join("\n");
+}
+
+export async function sendHandoffAlert({ customerPhone, customerName, lastMessage, reason, category }) {
   const recipients = (process.env.HANDOFF_NOTIFICATION_TO || "")
     .split(",")
     .map(cleanPhone)
@@ -41,14 +56,7 @@ export async function sendHandoffAlert({ customerPhone, reason, category }) {
     return false;
   }
 
-  const customer = cleanPhone(customerPhone);
-  const body = [
-    "Revive WhatsApp needs attention.",
-    `Customer: ${customer}`,
-    `Reason: ${category || reason || "review"}`,
-    `Reply: !reply ${customer} | your message`,
-    `Return to AI: !return ${customer}`
-  ].join("\n");
+  const body = formatHandoffAlert({ customerPhone, customerName, lastMessage, reason, category });
 
   const results = await Promise.allSettled(recipients.map((to) => sendSmsMessage(to, body)));
   const failed = results.filter((result) => result.status === "rejected");
