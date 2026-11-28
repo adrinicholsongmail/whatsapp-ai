@@ -11,7 +11,7 @@ import {
 import { handleIncomingMessage } from "../modules/bookingEngine.js";
 
 function createFakeSupabase(rpcError = null) {
-  const tables = { customers: [], bookings: [], messages: [] };
+  const tables = { customers: [], bookings: [], messages: [], ai_learning_cases: [] };
   const rpcCalls = [];
 
   class Query {
@@ -63,6 +63,37 @@ function createFakeSupabase(rpcError = null) {
     }
   };
 }
+
+test("complaints collect details and enter human review without issuing a refund", async () => {
+  const { tables, client } = createFakeSupabase();
+  setDatabaseClientForTests(client);
+  const phone = "whatsapp:+966500000006";
+  try {
+    await handleIncomingMessage(phone, { Body: "I want a refund" });
+    assert.match(tables.messages.at(-1).message, /appointment date/);
+    await handleIncomingMessage(phone, { Body: "The therapist never arrived on Friday." });
+    assert.equal(tables.customers[0].conversation_mode, "human");
+    assert.equal(tables.ai_learning_cases[0].handoff_reason, "complaint_requires_verification");
+    assert.equal(tables.bookings.length, 0);
+    assert.match(tables.messages.at(-1).message, /review/);
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("repeated unrelated questions do not create a handoff", async () => {
+  const { tables, client } = createFakeSupabase();
+  setDatabaseClientForTests(client);
+  try {
+    for (let i = 0; i < 2; i++) {
+      await handleIncomingMessage("whatsapp:+966500000007", { Body: "What is Bitcoin?" });
+      assert.equal(tables.messages.at(-1).message, "I can help with Revive massage services and bookings.");
+    }
+    assert.equal(tables.ai_learning_cases.length, 0);
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
 
 test("conversation state is stored and restored between independent loads", async () => {
   const { tables, client } = createFakeSupabase();
