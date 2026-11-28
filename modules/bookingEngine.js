@@ -1,6 +1,7 @@
 // modules/BookingEngine.js
 
 import { sendMessage } from "./twilioClient.js";
+import { sendHandoffAlert, handleStaffCommand } from "./HandoffManager.js";
 import {
   saveBookingToDatabase,
   saveMessageToDatabase,
@@ -193,11 +194,23 @@ function getBookingUpdateSummary(booking) {
 💰 المبلغ: ${booking.amountPaid} ريال`;
 }
 
-async function updateExistingBookingAmount(booking) {
-  booking.amountPaid = calculateFinalAmount(booking);
-  await updateBookingFieldsInDatabase(booking.dbId || booking.id, {
-    amount_paid: booking.amountPaid
+async function handoffForPriceReview(from, user, text, current) {
+  await setMode(from, user, "human");
+  const learningCase = await saveLearningCase({
+    phone: from,
+    customerMessage: text,
+    handoffReason: "price_not_verified",
+    extractedBookingInfo: getBookingSnapshot(current),
+    category: "pricing"
   });
+  current.humanHandoffCaseId = learningCase?.id || null;
+  const notified = await sendHandoffAlert({ customerPhone: from, reason: "price_not_verified", category: "pricing" });
+  const isArabic = /[\u0600-\u06ff]/.test(text);
+  await reply(from, isArabic
+    ? "أراجع السعر الدقيق مع المنسقة وأرجع لك قبل تأكيد الحجز."
+    : notified
+      ? "I've alerted our coordinator to confirm the price. They'll reply here."
+      : "I've saved this for coordinator review. Our team will follow up here.");
 }
 
 async function handleExistingBookingNaturalRequest({
@@ -217,12 +230,16 @@ async function handleExistingBookingNaturalRequest({
       return true;
     }
 
+    const amount = calculateFinalAmount({ ...activeBooking, duration });
+    if (amount === null) {
+      await handoffForPriceReview(from, user, text, activeBooking);
+      return true;
+    }
     activeBooking.duration = duration;
-    await updateExistingBookingAmount(activeBooking);
-
+    activeBooking.amountPaid = amount;
     await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
       duration,
-      amount_paid: activeBooking.amountPaid
+      amount_paid: amount
     });
 
     current.changingExistingField = null;
@@ -238,10 +255,17 @@ async function handleExistingBookingNaturalRequest({
       return true;
     }
 
+    const amount = calculateFinalAmount({ ...activeBooking, type: selectedMassage.name });
+    if (amount === null) {
+      await handoffForPriceReview(from, user, text, activeBooking);
+      return true;
+    }
     activeBooking.type = selectedMassage.name;
+    activeBooking.amountPaid = amount;
 
     await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
-      massage_type: activeBooking.type
+      massage_type: activeBooking.type,
+      amount_paid: amount
     });
 
     current.changingExistingField = null;
@@ -337,12 +361,16 @@ async function handleExistingBookingNaturalRequest({
     const duration = getDurationFromText(text);
 
     if (duration) {
+      const amount = calculateFinalAmount({ ...activeBooking, duration });
+      if (amount === null) {
+        await handoffForPriceReview(from, user, text, activeBooking);
+        return true;
+      }
       activeBooking.duration = duration;
-      await updateExistingBookingAmount(activeBooking);
-
+      activeBooking.amountPaid = amount;
       await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
         duration,
-        amount_paid: activeBooking.amountPaid
+        amount_paid: amount
       });
 
       await reply(from, getBookingUpdateSummary(activeBooking));
@@ -358,10 +386,17 @@ async function handleExistingBookingNaturalRequest({
 
   if (isChangeMassageTypeIntent(text) || selectedMassage) {
     if (selectedMassage) {
+      const amount = calculateFinalAmount({ ...activeBooking, type: selectedMassage.name });
+      if (amount === null) {
+        await handoffForPriceReview(from, user, text, activeBooking);
+        return true;
+      }
       activeBooking.type = selectedMassage.name;
+      activeBooking.amountPaid = amount;
 
       await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
-        massage_type: activeBooking.type
+        massage_type: activeBooking.type,
+        amount_paid: amount
       });
 
       await reply(from, getBookingUpdateSummary(activeBooking));
@@ -374,28 +409,7 @@ async function handleExistingBookingNaturalRequest({
   }
 
   if (isAddCuppingIntent(text)) {
-    activeBooking.addOns = activeBooking.addOns || [];
-
-    if (!activeBooking.addOns.includes("حجامة")) {
-      activeBooking.addOns.push("حجامة");
-    }
-
-    activeBooking.amountPaid = calculateFinalAmount(activeBooking);
-
-    await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
-      add_ons: activeBooking.addOns,
-      amount_paid: activeBooking.amountPaid
-    });
-
-    await reply(
-      from,
-      `تمت إضافة الحجامة ✅
-
-راح تضيف تقريباً 15 دقيقة على الموعد.
-وقيمتها الإضافية 35 ريال.
-
-المجموع الجديد: ${activeBooking.amountPaid} ريال`
-    );
+    await handoffForPriceReview(from, user, text, activeBooking);
     return true;
   }
 
@@ -429,6 +443,8 @@ async function processIncomingMessage(from, msg, user) {
     });
     if (!saved) throw new Error("Could not save complaint for review.");
     await setMode(from, user, "human");
+    current.humanHandoffCaseId = saved.id;
+    await sendHandoffAlert({ customerPhone: from, reason: "complaint_requires_verification", category: "complaint" });
     delete current.complaintDetailsPending;
     await reply(from, arabicMessage ? "وصلت التفاصيل، بنراجعها ونرجع لك." : "Thanks for the details. We’ll review them and get back to you.");
     return;
@@ -453,13 +469,6 @@ async function processIncomingMessage(from, msg, user) {
 
   if (!isHumanMode(user) && isOutOfScopeQuestion(text)) {
     await reply(from, arabicMessage ? "نقدر نساعدك بخدمات المساج والحجوزات فقط." : "I can help with Revive massage services and bookings.");
-    return;
-  }
-
-  if (text === "/ai") {
-    await setMode(from, user, "ai");
-    current.outOfScopeCount = 0;
-    await reply(from, "تمام، رجعت المحادثة للمساعد الآلي ونكمل معك 👍");
     return;
   }
 
@@ -536,15 +545,18 @@ async function processIncomingMessage(from, msg, user) {
 
   if (isHumanRequest(text)) {
     await setMode(from, user, "human");
-
-    await saveLearningCase({
+    const learningCase = await saveLearningCase({
       phone: from,
       customerMessage: rawText,
       handoffReason: "customer_requested_human",
-      extractedBookingInfo: current
+      extractedBookingInfo: current,
+      category: "customer_request"
     });
-
-    await reply(from, "تمام، بحولك للموظف المختص 👍\nبيتم الرد عليك قريباً.");
+    current.humanHandoffCaseId = learningCase?.id || null;
+    const notified = await sendHandoffAlert({ customerPhone: from, reason: "customer_requested_human", category: "customer request" });
+    await reply(from, notified
+      ? "I've alerted the coordinator. They'll continue with you here."
+      : "I've saved your request for the coordinator. Our team will follow up here.");
     return;
   }
 
@@ -885,7 +897,7 @@ async function processIncomingMessage(from, msg, user) {
 
     if (aiResult.handoff) {
       await setMode(from, user, "human");
-      await saveLearningCase({
+      const learningCase = await saveLearningCase({
         phone: from,
         customerMessage: rawText || text,
         aiResponseBeforeHandoff: aiResult.reply,
@@ -893,6 +905,8 @@ async function processIncomingMessage(from, msg, user) {
         extractedBookingInfo: current,
         category: "ai_fallback"
       });
+      current.humanHandoffCaseId = learningCase?.id || null;
+      await sendHandoffAlert({ customerPhone: from, reason: aiResult.reason || "ai_fallback_handoff", category: "AI review" });
     }
 
     await reply(from, aiResult.reply);
@@ -970,6 +984,11 @@ async function processIncomingMessage(from, msg, user) {
     return;
   }
 
+  if (calculateFinalAmount(current) === null) {
+    await handoffForPriceReview(from, user, text, current);
+    return;
+  }
+
   if (current.earlierOptionsOfferedFor !== current.bookingDate) {
     const earlier = earlierOpenings(await databaseAvailableSlots(
       current.bookingDate, current.therapistGender, current.peopleCount, null, current.duration
@@ -991,6 +1010,7 @@ async function processIncomingMessage(from, msg, user) {
 }
 
 export async function handleIncomingMessage(from, msg) {
+  if (await handleStaffCommand(from, msg.Body || "")) return;
   const user = await loadUserStateFromDatabase(from);
   try {
     await processIncomingMessage(from, msg, user);
