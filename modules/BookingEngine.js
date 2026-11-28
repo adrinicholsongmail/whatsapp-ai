@@ -193,11 +193,19 @@ function getBookingUpdateSummary(booking) {
 💰 المبلغ: ${booking.amountPaid} ريال`;
 }
 
-async function updateExistingBookingAmount(booking) {
-  booking.amountPaid = calculateFinalAmount(booking);
-  await updateBookingFieldsInDatabase(booking.dbId || booking.id, {
-    amount_paid: booking.amountPaid
+async function handoffForPriceReview(from, user, text, current) {
+  await setMode(from, user, "human");
+  await saveLearningCase({
+    phone: from,
+    customerMessage: text,
+    handoffReason: "price_not_verified",
+    extractedBookingInfo: getBookingSnapshot(current),
+    category: "pricing"
   });
+  const isArabic = /[\u0600-\u06ff]/.test(text);
+  await reply(from, isArabic
+    ? "أراجع السعر الدقيق مع المنسقة وأرجع لك قبل تأكيد الحجز."
+    : "I'll confirm the exact price with our coordinator before finalizing your booking.");
 }
 
 async function handleExistingBookingNaturalRequest({
@@ -217,12 +225,16 @@ async function handleExistingBookingNaturalRequest({
       return true;
     }
 
+    const amount = calculateFinalAmount({ ...activeBooking, duration });
+    if (amount === null) {
+      await handoffForPriceReview(from, user, text, activeBooking);
+      return true;
+    }
     activeBooking.duration = duration;
-    await updateExistingBookingAmount(activeBooking);
-
+    activeBooking.amountPaid = amount;
     await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
       duration,
-      amount_paid: activeBooking.amountPaid
+      amount_paid: amount
     });
 
     current.changingExistingField = null;
@@ -238,10 +250,17 @@ async function handleExistingBookingNaturalRequest({
       return true;
     }
 
+    const amount = calculateFinalAmount({ ...activeBooking, type: selectedMassage.name });
+    if (amount === null) {
+      await handoffForPriceReview(from, user, text, activeBooking);
+      return true;
+    }
     activeBooking.type = selectedMassage.name;
+    activeBooking.amountPaid = amount;
 
     await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
-      massage_type: activeBooking.type
+      massage_type: activeBooking.type,
+      amount_paid: amount
     });
 
     current.changingExistingField = null;
@@ -337,12 +356,16 @@ async function handleExistingBookingNaturalRequest({
     const duration = getDurationFromText(text);
 
     if (duration) {
+      const amount = calculateFinalAmount({ ...activeBooking, duration });
+      if (amount === null) {
+        await handoffForPriceReview(from, user, text, activeBooking);
+        return true;
+      }
       activeBooking.duration = duration;
-      await updateExistingBookingAmount(activeBooking);
-
+      activeBooking.amountPaid = amount;
       await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
         duration,
-        amount_paid: activeBooking.amountPaid
+        amount_paid: amount
       });
 
       await reply(from, getBookingUpdateSummary(activeBooking));
@@ -358,10 +381,17 @@ async function handleExistingBookingNaturalRequest({
 
   if (isChangeMassageTypeIntent(text) || selectedMassage) {
     if (selectedMassage) {
+      const amount = calculateFinalAmount({ ...activeBooking, type: selectedMassage.name });
+      if (amount === null) {
+        await handoffForPriceReview(from, user, text, activeBooking);
+        return true;
+      }
       activeBooking.type = selectedMassage.name;
+      activeBooking.amountPaid = amount;
 
       await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
-        massage_type: activeBooking.type
+        massage_type: activeBooking.type,
+        amount_paid: amount
       });
 
       await reply(from, getBookingUpdateSummary(activeBooking));
@@ -374,28 +404,7 @@ async function handleExistingBookingNaturalRequest({
   }
 
   if (isAddCuppingIntent(text)) {
-    activeBooking.addOns = activeBooking.addOns || [];
-
-    if (!activeBooking.addOns.includes("حجامة")) {
-      activeBooking.addOns.push("حجامة");
-    }
-
-    activeBooking.amountPaid = calculateFinalAmount(activeBooking);
-
-    await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
-      add_ons: activeBooking.addOns,
-      amount_paid: activeBooking.amountPaid
-    });
-
-    await reply(
-      from,
-      `تمت إضافة الحجامة ✅
-
-راح تضيف تقريباً 15 دقيقة على الموعد.
-وقيمتها الإضافية 35 ريال.
-
-المجموع الجديد: ${activeBooking.amountPaid} ريال`
-    );
+    await handoffForPriceReview(from, user, text, activeBooking);
     return true;
   }
 
@@ -971,17 +980,7 @@ async function processIncomingMessage(from, msg, user) {
   }
 
   if (calculateFinalAmount(current) === null) {
-    await setMode(from, user, "human");
-    await saveLearningCase({
-      phone: from,
-      customerMessage: text,
-      handoffReason: "price_not_verified",
-      extractedBookingInfo: getBookingSnapshot(current),
-      category: "pricing"
-    });
-    await reply(from, arabicMessage
-      ? "أراجع السعر الدقيق مع المنسقة وأرجع لك قبل تأكيد الحجز."
-      : "I’ll confirm the exact price with our coordinator before finalizing your booking.");
+    await handoffForPriceReview(from, user, text, current);
     return;
   }
 

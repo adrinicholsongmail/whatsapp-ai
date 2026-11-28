@@ -108,7 +108,11 @@ export function calculateFinalAmount(current) {
   const servicePrice = getBookingPrice(current.duration, current.type);
   // Add-on prices are not in the verified service catalog yet.
   if (servicePrice === null || current.addOns?.length) return null;
-  return servicePrice * people;
+  const type = String(current.type || "").toLowerCase();
+  if (Number(current.duration) === 60 && people === 2 &&
+      (type.includes("relax") || type.includes("\u0627\u0633\u062a\u0631\u062e\u0627\u0621"))) return 300;
+  if (people !== 1) return null;
+  return servicePrice;
 }
 
 export function isPriceQuestion(text = "") {

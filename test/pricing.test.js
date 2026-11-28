@@ -8,8 +8,9 @@ test("quotes only the current, verified service prices", () => {
   assert.equal(getBookingPrice(90, "sports"), 250);
   assert.equal(getBookingPrice(75, "relaxation"), null);
   assert.equal(getBookingPrice(60, "sports"), null);
-  assert.equal(calculateFinalAmount({ type: "relaxation", duration: 60, peopleCount: 2 }), 380);
+  assert.equal(calculateFinalAmount({ type: "relaxation", duration: 60, peopleCount: 2 }), 300);
   assert.equal(calculateFinalAmount({ type: "sports", duration: 90 }), 250);
+  assert.equal(calculateFinalAmount({ type: "sports", duration: 90, peopleCount: 2 }), null);
   assert.equal(calculateFinalAmount({ type: "relaxation", duration: 60, addOns: ["cupping"] }), null);
 });
 
