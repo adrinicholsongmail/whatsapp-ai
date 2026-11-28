@@ -67,7 +67,8 @@ export async function handleAI(message, from, session = {}) {
   const input = {
     customer_message: String(message || "").slice(0, 2_000),
     verified_business_facts: [
-      "Home massage service in Jubail Industrial City and Jubail Balad.",
+      "Professional mobile massage only in Jubail Industrial City and Jubail Balad. There is no storefront. Revive visits the customer at home and brings everything needed for the massage. Ask customers to be ready at their appointment time.",
+      "For therapist profile requests, ask what the customer wants to know. Discuss only verified professional experience and specialties. Never share personal photos, profiles, or contact details. Decline requests outside professional massage briefly.",
       "Match the therapist's gender to the customer's gender.",
       "The usual service window is 12:00 to 22:00; do not infer that a requested slot is available.",
       "Customers should allow an arrival window of about 30 minutes; Balad may take longer.",
