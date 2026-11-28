@@ -1,50 +1,56 @@
-// modules/twilioClient.js
-
 import twilio from "twilio";
 
-const client = twilio(
-  process.env.TWILIO_ACCOUNT_SID,
-  process.env.TWILIO_AUTH_TOKEN
-);
+let client;
 
-const USE_TWILIO = process.env.USE_TWILIO === "true";
+function getClient() {
+  const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN } = process.env;
+  if (!TWILIO_ACCOUNT_SID || !TWILIO_AUTH_TOKEN) {
+    const error = new Error("Twilio credentials are not configured.");
+    error.code = "TWILIO_NOT_CONFIGURED";
+    throw error;
+  }
+  if (!client) client = twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN);
+  return client;
+}
+
+function useMockTransport() {
+  if (process.env.USE_TWILIO === "true") return false;
+  if (process.env.NODE_ENV === "production") {
+    const error = new Error("Mock WhatsApp transport is disabled in production.");
+    error.code = "TWILIO_NOT_CONFIGURED";
+    throw error;
+  }
+  return true;
+}
+
+function getSender() {
+  if (!process.env.TWILIO_WHATSAPP_NUMBER) {
+    const error = new Error("Twilio WhatsApp sender is not configured.");
+    error.code = "TWILIO_NOT_CONFIGURED";
+    throw error;
+  }
+  return process.env.TWILIO_WHATSAPP_NUMBER;
+}
 
 export async function sendMessage(to, body) {
-  if (!USE_TWILIO) {
-    console.log("🟢 [MOCK] Sending message:", { to, body });
-    return;
+  if (useMockTransport()) {
+    console.log("[MOCK] WhatsApp text message queued.");
+    return null;
   }
-
-  await client.messages.create({
-    from: process.env.TWILIO_WHATSAPP_NUMBER,
-    to,
-    body
-  });
-
-  console.log("📤 Sent real message:", body);
+  return getClient().messages.create({ from: getSender(), to, body });
 }
 
 export async function sendMediaMessage(to, body, mediaUrl) {
-  if (!mediaUrl) {
-    console.log("⚠️ No mediaUrl provided. Sending text only.");
-    return sendMessage(to, body);
+  if (!mediaUrl) return sendMessage(to, body);
+  if (useMockTransport()) {
+    console.log("[MOCK] WhatsApp media message queued.");
+    return null;
   }
-
-  if (!USE_TWILIO) {
-    console.log("🟢 [MOCK] Sending media message:", {
-      to,
-      body,
-      mediaUrl
-    });
-    return;
-  }
-
-  await client.messages.create({
-    from: process.env.TWILIO_WHATSAPP_NUMBER,
+  return getClient().messages.create({
+    from: getSender(),
     to,
     body,
     mediaUrl: [mediaUrl]
   });
-
-  console.log("📤 Sent media message:", { body, mediaUrl });
 }
+
