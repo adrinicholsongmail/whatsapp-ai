@@ -206,3 +206,23 @@ test("database booking conflicts are surfaced as a slot-unavailable result", asy
     setDatabaseClientForTests(null);
   }
 });
+
+test("home visits, therapist matching, and profile requests get short policy replies", async () => {
+  const { tables, client } = createFakeSupabase();
+  setDatabaseClientForTests(client);
+  try {
+    const phone = "whatsapp:+966500000008";
+    for (const [body, expected] of [
+      ["Do I need to provide a massage table?", /bring everything/],
+      ["Can you send a female therapist?", /female therapists serve women/],
+      ["Send me photos of the girls", /What would you like to know/],
+      ["Do you offer a happy ending?", /professional massage only/]
+    ]) {
+      await handleIncomingMessage(phone, { Body: body });
+      assert.match(tables.messages.at(-1).message, expected);
+    }
+    assert.equal(tables.ai_learning_cases.length, 0);
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
