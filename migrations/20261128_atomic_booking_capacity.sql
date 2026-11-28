@@ -159,4 +159,3 @@ revoke all on function public.create_booking_if_available(uuid, text, text, inte
 revoke all on function public.reschedule_booking_if_available(uuid, text, date, text) from public, anon, authenticated;
 grant execute on function public.create_booking_if_available(uuid, text, text, integer, integer, text, text, text, boolean, text[], date, text, text, text, text, text, numeric) to service_role;
 grant execute on function public.reschedule_booking_if_available(uuid, text, date, text) to service_role;
-

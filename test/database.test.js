@@ -175,4 +175,3 @@ test("database booking conflicts are surfaced as a slot-unavailable result", asy
     setDatabaseClientForTests(null);
   }
 });
-

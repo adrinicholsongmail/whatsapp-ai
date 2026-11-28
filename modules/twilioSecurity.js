@@ -5,4 +5,3 @@ export function validateTwilioWebhook(req, authToken, webhookUrl) {
   if (!signature || !authToken || !webhookUrl) return false;
   return twilio.validateRequest(authToken, signature, webhookUrl, req.body || {});
 }
-

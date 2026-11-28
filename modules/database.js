@@ -123,7 +123,7 @@ export async function loadUserStateFromDatabase(phone) {
     profile: {
       hasReceivedPromo: !!customer,
       totalBookings: bookings.length,
-      customerSummary: customer?.customer_summary || "???? ????."
+      customerSummary: customer?.customer_summary || "عميل جديد."
     }
   };
 }
@@ -249,4 +249,3 @@ export async function saveConversationState(phone, user) {
     .eq("id", customer.id);
   if (error) throw error;
 }
-

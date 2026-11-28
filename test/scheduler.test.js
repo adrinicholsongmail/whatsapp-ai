@@ -30,4 +30,3 @@ test("scheduler blocks duration overlaps, but allows back-to-back non-overlappin
   assert.equal(isSlotAvailable(users, "2026-12-01", "15:00", "female", 1, null, 60), false);
   assert.equal(isSlotAvailable(users, "2026-12-01", "16:00", "female", 1, null, 60), true);
 });
-

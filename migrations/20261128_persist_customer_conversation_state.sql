@@ -4,4 +4,3 @@ alter table public.customers
 update public.customers
 set conversation_state = '{}'::jsonb
 where conversation_state is null;
-

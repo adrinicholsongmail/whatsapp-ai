@@ -53,4 +53,3 @@ export async function sendMediaMessage(to, body, mediaUrl) {
     mediaUrl: [mediaUrl]
   });
 }
-

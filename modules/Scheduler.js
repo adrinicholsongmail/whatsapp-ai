@@ -96,4 +96,3 @@ export function getAvailableSlots(usersDB, bookingDate, therapistGender, peopleC
     isSlotAvailable(usersDB, bookingDate, slot, therapistGender, peopleCount, excludeBookingId, duration)
   ).slice(0, 5);
 }
-
