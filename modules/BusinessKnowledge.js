@@ -34,25 +34,14 @@ const KNOWLEDGE = [
   {
     id: "prices",
     category: "pricing",
-    keywords: ["السعر", "الأسعار", "اسعار", "بكم", "كم السعر", "price", "prices"],
-    answer: `أكيد، هذه أسعار الجلسات:
-
-⏱ 60 دقيقة: 150 ريال
-⏱ 75 دقيقة: 175 ريال
-⏱ 90 دقيقة: 200 ريال
-⏱ 120 دقيقة: 250 ريال`
+    keywords: ["price", "prices", "cost", "how much", "?????", "???????", "?????", "???"],
+    answer: "Confirmed prices:\n- Relaxation, 60 minutes: 190 SAR\n- Sports massage, 90 minutes: 250 SAR\n- Couples relaxation, 60 minutes each: 300 SAR total\n- Lymphatic thigh add-on: 100 SAR once, 80 SAR per session for 3-5, or 60 SAR per session for 6+\nFor other services or durations, tell me which one you mean and I’ll confirm the price."
   },
   {
     id: "massage_types",
     category: "education",
-    keywords: ["انواع المساج", "أنواع المساج", "وش عندكم", "ايش عندكم", "what massages", "massage types"],
-    answer: `أنواع المساج المتوفرة عندنا:
-
-1️⃣ استرخاء: للراحة وتخفيف التوتر
-2️⃣ علاجي: للشد أو الألم العضلي
-3️⃣ رياضي: بعد التمرين أو الإجهاد العضلي
-4️⃣ لمفاوي: للتورم أو احتباس السوائل حسب الحالة
-5️⃣ ضغط عميق: ضغط أقوى للشد العميق`
+    keywords: ["what massages", "massage types", "services", "????? ??????", "????? ??????", "?? ?????"],
+    answer: "We offer relaxation, therapeutic, sports, lymphatic, deep tissue, and hot stone massage. Tell me what you’re looking for and I can guide you."
   },
   {
     id: "best_massage",

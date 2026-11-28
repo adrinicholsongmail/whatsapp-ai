@@ -92,23 +92,23 @@ export function normalizeMassageType(text = "") {
   return null;
 }
 
-export function getBookingPrice(duration) {
+export function getBookingPrice(duration, serviceType = "") {
   const d = Number(duration);
-  if (d === 60) return 150;
-  if (d === 75) return 175;
-  if (d === 90) return 200;
-  if (d === 120) return 250;
-  return 0;
+  const type = String(serviceType).toLowerCase();
+
+  // Only quote prices confirmed by the business owner. Unknown combinations
+  // must be reviewed instead of reusing the old generic price table.
+  if (d === 60 && (type.includes("relax") || type.includes("\u0627\u0633\u062a\u0631\u062e\u0627\u0621"))) return 190;
+  if (d === 90 && (type.includes("sport") || type.includes("\u0631\u064a\u0627\u0636\u064a"))) return 250;
+  return null;
 }
 
 export function calculateFinalAmount(current) {
   const people = Number(current.peopleCount || 1);
-  let total = getBookingPrice(current.duration) * people;
-
-  if (current.addOns?.includes("حجامة")) total += 35 * people;
-  if (current.addOns?.includes("ديكور")) total += 50;
-
-  return total;
+  const servicePrice = getBookingPrice(current.duration, current.type);
+  // Add-on prices are not in the verified service catalog yet.
+  if (servicePrice === null || current.addOns?.length) return null;
+  return servicePrice * people;
 }
 
 export function isPriceQuestion(text = "") {
