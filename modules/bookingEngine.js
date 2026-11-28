@@ -440,6 +440,23 @@ async function processIncomingMessage(from, msg, user) {
     return;
   }
 
+  if (!isHumanMode(user)) {
+    let policyReply;
+    if (/\b(happy ending|sexual services?|escort|sensual massage|nude massage)\b|مساج جنسي|خدمات جنسية|نهاية سعيدة|مساج عاري/i.test(text)) {
+      policyReply = arabicMessage ? "نقدم مساج مهني فقط." : "We offer professional massage only.";
+    } else if (/\b(profiles?|photos?|pictures?|pics)\b.*\b(therapists?|girls?|women|staff|masseuses?)\b|\b(therapists?|girls?|women|staff|masseuses?)\b.*\b(profiles?|photos?|pictures?|pics)\b|بروفايل|بروفيل|صور(?:ة)? (?:البنات|الأخصائي|الاخصائي|المعالج)|ملف الأخصائي/i.test(text)) {
+      policyReply = arabicMessage ? "وش حاب تعرف عن الأخصائي أو الأخصائية؟ أقدر أساعدك بمعلومات عن الخبرة والتخصص." : "What would you like to know about the therapist? I can help with their experience or specialties.";
+    } else if (/\b(male therapist|female therapist|send (?:me )?a (?:girl|woman|man)|can i get a (?:girl|woman|man))\b|أبي (?:بنت|أخصائية)|ابي بنت|ترسلون بنت|أخصائية للرجال|اخصائية للرجال|أخصائي للنساء/i.test(text)) {
+      policyReply = arabicMessage ? "للرجال أخصائيين رجال، وللنساء أخصائيات نساء." : "Male therapists serve men, and female therapists serve women.";
+    } else if (/\b(storefront|branch|salon|equipment|massage table|do you come|do i need to (?:bring|provide|prepare)|what (?:do|should) i (?:bring|prepare)|where are you located)\b|عندكم فرع|وين موقعكم|وين محلكم|تجون البيت|تجيبون|تجيبوا|وش أجهز|ايش أجهز|إيش أجهز|كل شي معكم/i.test(text)) {
+      policyReply = arabicMessage ? "خدمتنا منزلية. نجيكم ونجيب كل اللي نحتاجه للمساج، بس خلكم جاهزين وقت الموعد." : "We come to your home and bring everything needed for the massage. Just be ready at your appointment time.";
+    }
+    if (policyReply) {
+      await reply(from, policyReply);
+      return;
+    }
+  }
+
   if (!isHumanMode(user) && isOutOfScopeQuestion(text)) {
     await reply(from, arabicMessage ? "نقدر نساعدك بخدمات المساج والحجوزات فقط." : "I can help with Revive massage services and bookings.");
     return;
