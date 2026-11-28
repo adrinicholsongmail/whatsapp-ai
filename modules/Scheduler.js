@@ -1,6 +1,8 @@
 // modules/Scheduler.js
 
 export const AVAILABLE_SLOTS = [
+  "12:00",
+  "13:00",
   "14:00",
   "15:00",
   "16:00",
@@ -16,6 +18,16 @@ export const MAX_THERAPISTS = {
   male: 2,
   female: 2
 };
+
+export function dailyCapacity(date, gender) {
+  const weekday = new Date(date + "T12:00:00Z").getUTCDay();
+  if (!Number.isFinite(weekday) || !Object.hasOwn(MAX_THERAPISTS, gender)) return 0;
+  return weekday === 1 || weekday === 2 ? 1 : MAX_THERAPISTS[gender];
+}
+
+export function earlierOpenings(slots, requestedTime) {
+  return slots.filter((slot) => slot < requestedTime).slice(0, 3);
+}
 
 function toMinutes(time) {
   const match = String(time || "").match(/^(\d{1,2}):(\d{2})$/);
@@ -55,7 +67,8 @@ export function isSlotAvailable(
   therapistGender,
   peopleCount = 1,
   excludeBookingId = null,
-  duration = 60
+  duration = 60,
+  capacity = dailyCapacity(bookingDate, therapistGender)
 ) {
   if (!bookingDate) return false;
   if (!AVAILABLE_SLOTS.includes(time)) return false;
@@ -86,13 +99,13 @@ export function isSlotAvailable(
     }
   }
 
-  return used + Number(peopleCount || 1) <= MAX_THERAPISTS[therapistGender];
+  return used + Number(peopleCount || 1) <= capacity;
 }
 
-export function getAvailableSlots(usersDB, bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null, duration = 60) {
+export function getAvailableSlots(usersDB, bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null, duration = 60, capacity = dailyCapacity(bookingDate, therapistGender), limit = 5) {
   if (!therapistGender || !bookingDate) return AVAILABLE_SLOTS.slice(0, 5);
 
   return AVAILABLE_SLOTS.filter((slot) =>
-    isSlotAvailable(usersDB, bookingDate, slot, therapistGender, peopleCount, excludeBookingId, duration)
-  ).slice(0, 5);
+    isSlotAvailable(usersDB, bookingDate, slot, therapistGender, peopleCount, excludeBookingId, duration, capacity)
+  ).slice(0, limit);
 }
