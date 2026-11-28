@@ -8,12 +8,13 @@ import {
   updateBookingDateTimeInDatabase,
   updateBookingFieldsInDatabase,
   updateCustomerConversationMode,
-  loadUserStateFromDatabase
+  loadUserStateFromDatabase,
+  saveConversationState,
+  getAllActiveBookings
 } from "./database.js";
 import { saveLearningCase } from "./LearningEngine.js";
 import { sendFirstTimePromo } from "./NotificationEngine.js";
 import {
-  createNewUser,
   getActiveBooking,
   setConversationMode,
   isHumanMode
@@ -55,29 +56,33 @@ import {
 } from "./BookingExtractor.js";
 import { isSlotAvailable, getAvailableSlots } from "./Scheduler.js";
 
-const usersDB = new Map();
+async function databaseScheduleSnapshot(bookingDate) {
+  const bookings = await getAllActiveBookings(bookingDate);
+  return new Map([["database", { bookings }]]);
+}
+
+async function databaseSlotAvailable(bookingDate, time, therapistGender, peopleCount = 1, excludeBookingId = null) {
+  const schedule = await databaseScheduleSnapshot(bookingDate);
+  return isSlotAvailable(schedule, bookingDate, time, therapistGender, peopleCount, excludeBookingId);
+}
+
+async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null) {
+  const schedule = await databaseScheduleSnapshot(bookingDate);
+  return getAvailableSlots(schedule, bookingDate, therapistGender, peopleCount, excludeBookingId);
+}
 
 function isUnansweredBusinessQuestion(text = "") {
-  const q = /[?؟]|\b(what|when|where|how|can|do|does|is|are|price|cost|hours|open|available|offer|discount)\b|(?:كم|هل|وين|فين|متى|كيف|وش|ايش|إيش|السعر|الأسعار|دوام|موقع|خصم|عرض)/i;
-  const topic = /\b(massage|therapist|booking|service|location|cancel|reschedule|late|arrival|couples|lymphatic|pedicure|manicure|hijama)\b|(?:مساج|جلسة|حجز|موعد|خدمة|خدمات|أخصائية|اخصائية|أخصائي|اخصائي|إلغاء|الغاء|تعديل|تأخير|وصول|استرخاء|رياضي|لمفاوي|حجامة|رجال|نساء|موقع|دوام|سعر|أسعار|السعر|خصم|عرض|أظافر|بدكير|منكير)/i;
+  const q = /[??]|\b(what|when|where|how|can|do|does|is|are|price|cost|hours|open|available|offer|discount)\b|(?:??|??|???|???|???|???|??|???|???|?????|???????|????|????|???|???)/i;
+  const topic = /\b(massage|therapist|booking|service|location|cancel|reschedule|late|arrival|couples|lymphatic|pedicure|manicure|hijama)\b|(?:????|????|???|????|????|?????|???????|???????|??????|??????|?????|?????|?????|?????|????|???????|?????|??????|?????|????|????|????|????|???|?????|?????|???|???|?????|?????|?????)/i;
   return q.test(text) && topic.test(text);
 }
 
 async function safeSaveMessage(phone, role, message) {
-  try {
-    await saveMessageToDatabase(phone, role, message);
-  } catch (error) {
-    console.error("Message save failed:", error);
-  }
+  await saveMessageToDatabase(phone, role, message);
 }
 
 async function safeSaveBooking(phone, booking) {
-  try {
-    return await saveBookingToDatabase(phone, booking);
-  } catch (error) {
-    console.error("Booking save failed:", error);
-    return null;
-  }
+  return saveBookingToDatabase(phone, booking);
 }
 
 async function reply(to, body) {
@@ -98,29 +103,29 @@ function getNextMissingQuestion(current) {
   }
 
   if (current.needsAssessment && !current.assessmentAnswer) {
-    return current.assessmentQuestion || "وش المشكلة أو الهدف من الجلسة؟";
+    return current.assessmentQuestion || "?? ??????? ?? ????? ?? ???????";
   }
 
-  if (!current.duration) return "كم المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟";
+  if (!current.duration) return "?? ?????? 60 ?? 75 ?? 90 ?? 120 ??????";
 
   if (!current.upsellAsked) {
-    return `تحب تضيف شيء على الجلسة؟
+    return `??? ???? ??? ??? ???????
 
-1️⃣ لا، كمل الحجز
-2️⃣ إضافة حجامة
-3️⃣ إضافة ديكور`;
+1?? ??? ??? ?????
+2?? ????? ?????
+3?? ????? ?????`;
   }
 
-  if (current.askingPeopleCount) return "كم عدد الأشخاص للجلسة؟";
+  if (current.askingPeopleCount) return "?? ??? ??????? ???????";
   if (!current.peopleCount) return getPeopleQuestion();
   if (!current.customerGender) return getGenderQuestion();
 
   if (!current.bookingDate) {
-    return "أي يوم تحب الموعد؟ مثال: اليوم، بكرة، الخميس الجاي.";
+    return "?? ??? ??? ??????? ????: ?????? ????? ?????? ?????.";
   }
 
-  if (!current.time) return "متى تحب الموعد؟ 🕐 مثال: 6pm أو ٦ الليل";
-  if (!current.location) return "ارسل موقعك من قوقل ماب 📍";
+  if (!current.time) return "??? ??? ??????? ?? ????: 6pm ?? ? ?????";
+  if (!current.location) return "???? ????? ?? ???? ??? ??";
   if (!current.addressType) return getAddressTypeQuestion();
   if (!current.addressDetails) return getAddressDetailsQuestion(current);
 
@@ -130,33 +135,33 @@ function getNextMissingQuestion(current) {
 function getNextBookingPrompt(current) {
   const q = getNextMissingQuestion(current);
   return q
-    ? `\n\nعشان أكمل الحجز:\n${q}`
-    : "\n\nإذا التفاصيل صحيحة، أقدر أرسل لك تأكيد الحجز.";
+    ? `\n\n???? ???? ?????:\n${q}`
+    : "\n\n??? ???????? ?????? ???? ???? ?? ????? ?????.";
 }
 
 function buildConfirmationMessage(current) {
   const addOnsText = current.addOns?.length
-    ? current.addOns.join("، ")
-    : "لا يوجد";
+    ? current.addOns.join("? ")
+    : "?? ????";
 
-  return `تأكيد الحجز 👇
+  return `????? ????? ??
 
-💆 ${current.type}
-📝 ملاحظات الحالة: ${current.assessmentAnswer || "لا يوجد"}
-⏱ ${current.duration} دقيقة
-👥 عدد الأشخاص: ${current.peopleCount || 1}
-👤 نوع العميل: ${current.customerGender === "male" ? "رجال" : "نساء"}
-🧑‍⚕️ المعالج: ${current.therapistGender === "male" ? "أخصائي" : "أخصائية"}
-🎁 نوع الحجز: ${current.bookingFor || "نفس العميل"}
-➕ الإضافات: ${addOnsText}
-📅 ${formatDateArabic(current.bookingDate)}
-🕐 ${current.time}
-📍 ${current.location}
-🏠 ${current.addressDetails}
-💰 المبلغ: ${calculateFinalAmount(current)} ريال
+?? ${current.type}
+?? ??????? ??????: ${current.assessmentAnswer || "?? ????"}
+? ${current.duration} ?????
+?? ??? ???????: ${current.peopleCount || 1}
+?? ??? ??????: ${current.customerGender === "male" ? "????" : "????"}
+????? ???????: ${current.therapistGender === "male" ? "??????" : "???????"}
+?? ??? ?????: ${current.bookingFor || "??? ??????"}
+? ????????: ${addOnsText}
+?? ${formatDateArabic(current.bookingDate)}
+?? ${current.time}
+?? ${current.location}
+?? ${current.addressDetails}
+?? ??????: ${calculateFinalAmount(current)} ????
 
-إذا كل شيء مناسب اكتب: نعم
-وإذا تبغى نعدل اكتب: لا`;
+??? ?? ??? ????? ????: ???
+???? ???? ???? ????: ??`;
 }
 
 function getDurationFromText(text) {
@@ -168,15 +173,15 @@ function getDurationFromText(text) {
 }
 
 function getBookingUpdateSummary(booking) {
-  return `تم التعديل ✅
+  return `?? ??????? ?
 
-💆 ${booking.type}
-⏱ ${booking.duration} دقيقة
-📅 ${formatDateArabic(booking.bookingDate)}
-🕐 ${booking.time}
-📍 ${booking.location}
-🏠 ${booking.addressDetails}
-💰 المبلغ: ${booking.amountPaid} ريال`;
+?? ${booking.type}
+? ${booking.duration} ?????
+?? ${formatDateArabic(booking.bookingDate)}
+?? ${booking.time}
+?? ${booking.location}
+?? ${booking.addressDetails}
+?? ??????: ${booking.amountPaid} ????`;
 }
 
 async function updateExistingBookingAmount(booking) {
@@ -199,7 +204,7 @@ async function handleExistingBookingNaturalRequest({
     const duration = getDurationFromText(text);
 
     if (!duration) {
-      await reply(from, "كم تبغى تكون المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟");
+      await reply(from, "?? ???? ???? ?????? 60 ?? 75 ?? 90 ?? 120 ??????");
       return true;
     }
 
@@ -237,7 +242,7 @@ async function handleExistingBookingNaturalRequest({
 
   if (current.changingExistingField === "location") {
     if (!current.location) {
-      await reply(from, "ارسل الموقع الجديد من قوقل ماب 📍");
+      await reply(from, "???? ?????? ?????? ?? ???? ??? ??");
       return true;
     }
 
@@ -289,7 +294,7 @@ async function handleExistingBookingNaturalRequest({
     current.time = null;
     current.bookingDate = null;
 
-    await reply(from, "أكيد 👍 اكتب اليوم والوقت الجديد. مثال: بكرة 6pm أو الخميس الجاي ٨ الليل");
+    await reply(from, "???? ?? ???? ????? ?????? ??????. ????: ???? 6pm ?? ?????? ????? ? ?????");
     return true;
   }
 
@@ -298,13 +303,13 @@ async function handleExistingBookingNaturalRequest({
 
     await reply(
       from,
-      `أكيد، تبغى تلغي الحجز؟
+      `????? ???? ???? ??????
 
-💆 ${activeBooking.type}
-📅 ${formatDateArabic(activeBooking.bookingDate)}
-🕐 ${activeBooking.time}
+?? ${activeBooking.type}
+?? ${formatDateArabic(activeBooking.bookingDate)}
+?? ${activeBooking.time}
 
-اكتب نعم للتأكيد أو لا للإبقاء على الحجز.`
+???? ??? ??????? ?? ?? ??????? ??? ?????.`
     );
     return true;
   }
@@ -315,7 +320,7 @@ async function handleExistingBookingNaturalRequest({
     current.addressType = null;
     current.addressDetails = null;
 
-    await reply(from, "أكيد، ارسل الموقع الجديد من قوقل ماب 📍");
+    await reply(from, "????? ???? ?????? ?????? ?? ???? ??? ??");
     return true;
   }
 
@@ -336,7 +341,7 @@ async function handleExistingBookingNaturalRequest({
     }
 
     current.changingExistingField = "duration";
-    await reply(from, "كم تبغى تكون المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟");
+    await reply(from, "?? ???? ???? ?????? 60 ?? 75 ?? 90 ?? 120 ??????");
     return true;
   }
 
@@ -362,8 +367,8 @@ async function handleExistingBookingNaturalRequest({
   if (isAddCuppingIntent(text)) {
     activeBooking.addOns = activeBooking.addOns || [];
 
-    if (!activeBooking.addOns.includes("حجامة")) {
-      activeBooking.addOns.push("حجامة");
+    if (!activeBooking.addOns.includes("?????")) {
+      activeBooking.addOns.push("?????");
     }
 
     activeBooking.amountPaid = calculateFinalAmount(activeBooking);
@@ -375,12 +380,12 @@ async function handleExistingBookingNaturalRequest({
 
     await reply(
       from,
-      `تمت إضافة الحجامة ✅
+      `??? ????? ??????? ?
 
-راح تضيف تقريباً 15 دقيقة على الموعد.
-وقيمتها الإضافية 35 ريال.
+??? ???? ??????? 15 ????? ??? ??????.
+??????? ???????? 35 ????.
 
-المجموع الجديد: ${activeBooking.amountPaid} ريال`
+??????? ??????: ${activeBooking.amountPaid} ????`
     );
     return true;
   }
@@ -388,19 +393,11 @@ async function handleExistingBookingNaturalRequest({
   return false;
 }
 
-export async function handleIncomingMessage(from, msg) {
+async function processIncomingMessage(from, msg, user) {
   const rawText = (msg.Body || "").trim().toLowerCase();
   const text = normalizeArabicNumbers(rawText);
 
   await safeSaveMessage(from, "customer", rawText);
-
-  let user = usersDB.get(from);
-
-  if (!user) {
-    user = await loadUserStateFromDatabase(from);
-    if (!user) user = createNewUser();
-    usersDB.set(from, user);
-  }
 
   let current = user.current;
   let justStarted = false;
@@ -408,7 +405,7 @@ export async function handleIncomingMessage(from, msg) {
   if (text === "/ai") {
     await setMode(from, user, "ai");
     current.outOfScopeCount = 0;
-    await reply(from, "تمام، رجعت المحادثة للمساعد الآلي ونكمل معك 👍");
+    await reply(from, "????? ???? ???????? ??????? ????? ????? ??? ??");
     return;
   }
 
@@ -429,21 +426,21 @@ export async function handleIncomingMessage(from, msg) {
       !isChangeDurationIntent(text) &&
       !isChangeMassageTypeIntent(text) &&
       !isAddCuppingIntent(text) &&
-      !text.includes("حجز جديد") &&
+      !text.includes("??? ????") &&
       !text.includes("new booking")
     ) {
       await reply(
         from,
-        `عندك حجز قائم معنا:
+        `???? ??? ???? ????:
 
-💆 ${active.type}
-📅 ${formatDateArabic(active.bookingDate)}
-🕐 ${active.time}
-📍 ${active.location}
+?? ${active.type}
+?? ${formatDateArabic(active.bookingDate)}
+?? ${active.time}
+?? ${active.location}
 
-هل رسالتك بخصوص هذا الحجز؟
-1️⃣ نعم، بخصوص حجزي
-2️⃣ لا، أبغى حجز جديد`
+?? ?????? ????? ??? ??????
+1?? ???? ????? ????
+2?? ??? ???? ??? ????`
       );
 
       current.awaitingExistingBookingChoice = true;
@@ -465,7 +462,7 @@ export async function handleIncomingMessage(from, msg) {
       extractedBookingInfo: current
     });
 
-    await reply(from, "تمام، بحولك للموظف المختص 👍\nبيتم الرد عليك قريباً.");
+    await reply(from, "????? ????? ?????? ?????? ??\n???? ???? ???? ??????.");
     return;
   }
 
@@ -477,7 +474,7 @@ export async function handleIncomingMessage(from, msg) {
     return;
   }
 
-  if (text.includes("حجز جديد") || text.includes("new booking")) {
+  if (text.includes("??? ????") || text.includes("new booking")) {
     user.current = { started: true, mode: "ai" };
     current = user.current;
     await updateCustomerConversationMode(from, "ai");
@@ -502,24 +499,24 @@ export async function handleIncomingMessage(from, msg) {
       return;
     }
 
-    if (text.includes("1") || text.includes("نعم") || text.includes("yes")) {
+    if (text.includes("1") || text.includes("???") || text.includes("yes")) {
       current.awaitingExistingBookingChoice = false;
       current.existingBookingContext = true;
 
       await reply(
         from,
-        `تمام 👍
-تقدر تكتب بشكل طبيعي مثل:
-- أبغى أغير الوقت
-- غير الموقع
-- أضف حجامة
-- غير النوع إلى أحجار ساخنة
-- إلغاء الحجز`
+        `???? ??
+???? ???? ???? ????? ???:
+- ???? ???? ?????
+- ??? ??????
+- ??? ?????
+- ??? ????? ??? ????? ?????
+- ????? ?????`
       );
       return;
     }
 
-    if (text.includes("2") || text.includes("جديد") || text.includes("new")) {
+    if (text.includes("2") || text.includes("????") || text.includes("new")) {
       user.current = { started: true, mode: "ai" };
       current = user.current;
       await updateCustomerConversationMode(from, "ai");
@@ -527,7 +524,7 @@ export async function handleIncomingMessage(from, msg) {
       return;
     }
 
-    await reply(from, "اكتب 1 إذا بخصوص حجزك الحالي، أو 2 لحجز جديد. وإذا تبغى تعدل الحجز اكتب طلبك بشكل طبيعي.");
+    await reply(from, "???? 1 ??? ????? ???? ??????? ?? 2 ???? ????. ???? ???? ???? ????? ???? ???? ???? ?????.");
     return;
   }
 
@@ -549,7 +546,7 @@ export async function handleIncomingMessage(from, msg) {
     current.reschedulingBookingId = activeBooking.id;
     current.time = null;
     current.bookingDate = null;
-    await reply(from, "أكيد 👍 اكتب اليوم والوقت الجديد. مثال: بكرة 6pm أو الخميس الجاي ٨ الليل");
+    await reply(from, "???? ?? ???? ????? ?????? ??????. ????: ???? 6pm ?? ?????? ????? ? ?????");
     return;
   }
 
@@ -560,20 +557,15 @@ export async function handleIncomingMessage(from, msg) {
     const newTime = current.time;
 
     if (!newTime) {
-      await reply(from, "ما فهمت الوقت الجديد. اكتب مثل: بكرة 6pm أو ٨ الليل");
+      await reply(from, "?? ???? ????? ??????. ???? ???: ???? 6pm ?? ? ?????");
       return;
     }
 
-    if (!isSlotAvailable(usersDB, newDate, newTime, booking.therapistGender, booking.peopleCount)) {
-      const options = getAvailableSlots(
-        usersDB,
-        newDate,
-        booking.therapistGender,
-        booking.peopleCount
-      ).join("، ");
+    if (!(await databaseSlotAvailable(newDate, newTime, booking.therapistGender, booking.peopleCount, booking.id))) {
+      const options = (await databaseAvailableSlots(newDate, booking.therapistGender, booking.peopleCount, booking.id)).join("? ");
 
-      await reply(from, `هذا الوقت غير متاح حالياً.
-الأوقات المتاحة: ${options}`);
+      await reply(from, `??? ????? ??? ???? ??????.
+??????? ???????: ${options}`);
       return;
     }
 
@@ -589,10 +581,10 @@ export async function handleIncomingMessage(from, msg) {
 
     await reply(
       from,
-      `تم تغيير الموعد ✅
+      `?? ????? ?????? ?
 
-📅 ${formatDateArabic(newDate)}
-🕐 ${newTime}`
+?? ${formatDateArabic(newDate)}
+?? ${newTime}`
     );
     return;
   }
@@ -608,32 +600,30 @@ export async function handleIncomingMessage(from, msg) {
   }
 
   if (current.awaitingConfirm) {
-    if (text.includes("نعم") || text.includes("yes")) {
+    if (text.includes("???") || text.includes("yes")) {
       if (
-        !isSlotAvailable(
-          usersDB,
+        !(await databaseSlotAvailable(
           current.bookingDate,
           current.time,
           current.therapistGender,
           current.peopleCount
-        )
+        ))
       ) {
-        const options = getAvailableSlots(
-          usersDB,
+        const options = (await databaseAvailableSlots(
           current.bookingDate,
           current.therapistGender,
           current.peopleCount
-        ).join("، ");
+        )).join("? ");
 
         current.time = null;
         current.awaitingConfirm = false;
 
         await reply(
           from,
-          `المعذرة، الوقت صار غير متاح.
-الأوقات المتاحة: ${options}
+          `???????? ????? ??? ??? ????.
+??????? ???????: ${options}
 
-وش الوقت المناسب لك؟`
+?? ????? ??????? ???`
         );
         return;
       }
@@ -647,7 +637,7 @@ export async function handleIncomingMessage(from, msg) {
         peopleCount: current.peopleCount || 1,
         customerGender: current.customerGender,
         therapistGender: current.therapistGender,
-        bookingFor: current.bookingFor || "نفس العميل",
+        bookingFor: current.bookingFor || "??? ??????",
         giftCard: current.giftCard || false,
         addOns: current.addOns || [],
         bookingDate: current.bookingDate,
@@ -667,19 +657,19 @@ export async function handleIncomingMessage(from, msg) {
 
       await reply(
         from,
-        `تم الحجز ✅
+        `?? ????? ?
 
-💆 ${localBooking.type}
-⏱ ${localBooking.duration} دقيقة
-👥 عدد الأشخاص: ${localBooking.peopleCount}
-🧑‍⚕️ المعالج: ${localBooking.therapistGender === "male" ? "أخصائي" : "أخصائية"}
-📅 ${formatDateArabic(localBooking.bookingDate)}
-🕐 ${localBooking.time}
-📍 ${localBooking.location}
-🏠 ${localBooking.addressDetails}
-💰 المبلغ: ${localBooking.amountPaid} ريال
+?? ${localBooking.type}
+? ${localBooking.duration} ?????
+?? ??? ???????: ${localBooking.peopleCount}
+????? ???????: ${localBooking.therapistGender === "male" ? "??????" : "???????"}
+?? ${formatDateArabic(localBooking.bookingDate)}
+?? ${localBooking.time}
+?? ${localBooking.location}
+?? ${localBooking.addressDetails}
+?? ??????: ${localBooking.amountPaid} ????
 
-إذا حبيت تحجز جلسة جديدة، اكتب: حجز جديد`
+??? ???? ???? ???? ?????? ????: ??? ????`
       );
 
       user.current = { mode: "ai" };
@@ -687,13 +677,13 @@ export async function handleIncomingMessage(from, msg) {
       return;
     }
 
-    if (text.includes("لا") || text.includes("no")) {
+    if (text.includes("??") || text.includes("no")) {
       current.awaitingConfirm = false;
-      await reply(from, "تمام 👍 وش تبغى نعدل في الحجز؟");
+      await reply(from, "???? ?? ?? ???? ???? ?? ??????");
       return;
     }
 
-    await reply(from, "إذا كل شيء مناسب اكتب نعم، وإذا تبغى نعدل اكتب لا.");
+    await reply(from, "??? ?? ??? ????? ???? ???? ???? ???? ???? ???? ??.");
     return;
   }
 
@@ -719,24 +709,24 @@ export async function handleIncomingMessage(from, msg) {
   }
 
   if (current.upsellAsked && !current.upsellDone) {
-    if (text.includes("1") || text.includes("لا") || text.includes("كمل")) {
+    if (text.includes("1") || text.includes("??") || text.includes("???")) {
       current.upsellDone = true;
-    } else if (text.includes("2") || text.includes("حجام")) {
+    } else if (text.includes("2") || text.includes("????")) {
       current.addOns = current.addOns || [];
-      if (!current.addOns.includes("حجامة")) current.addOns.push("حجامة");
+      if (!current.addOns.includes("?????")) current.addOns.push("?????");
       current.upsellDone = true;
-    } else if (text.includes("3") || text.includes("ديكور")) {
+    } else if (text.includes("3") || text.includes("?????")) {
       current.addOns = current.addOns || [];
-      if (!current.addOns.includes("ديكور")) current.addOns.push("ديكور");
+      if (!current.addOns.includes("?????")) current.addOns.push("?????");
       current.upsellDone = true;
     } else {
       await reply(
         from,
-        getClarifiedQuestion(`اختر من الخيارات:
+        getClarifiedQuestion(`???? ?? ????????:
 
-1️⃣ لا، كمل الحجز
-2️⃣ إضافة حجامة
-3️⃣ إضافة ديكور`)
+1?? ??? ??? ?????
+2?? ????? ?????
+3?? ????? ?????`)
       );
       return;
     }
@@ -747,12 +737,12 @@ export async function handleIncomingMessage(from, msg) {
     const count = num ? Number(num[0]) : null;
 
     if (!count || count < 1 || count > 10) {
-      await reply(from, getClarifiedQuestion("كم عدد الأشخاص؟ اكتب رقم مثل 2 أو 3."));
+      await reply(from, getClarifiedQuestion("?? ??? ???????? ???? ??? ??? 2 ?? 3."));
       return;
     }
 
     current.peopleCount = count;
-    current.bookingFor = count === 1 ? "نفس العميل" : "أكثر من شخص";
+    current.bookingFor = count === 1 ? "??? ??????" : "???? ?? ???";
     current.askingPeopleCount = false;
   }
 
@@ -767,7 +757,7 @@ export async function handleIncomingMessage(from, msg) {
   if (current.needsPainAssessment && !current.assessmentAnswer) {
     if (
       text.length > 8 &&
-      !text.includes("حجز") &&
+      !text.includes("???") &&
       !isPriceQuestion(text) &&
       !normalizeMassageType(text)
     ) {
@@ -829,7 +819,7 @@ export async function handleIncomingMessage(from, msg) {
 
       await reply(
         from,
-        "يبدو أن استفسارك يحتاج أحد من فريقنا. بحول المحادثة لموظف، وبيرد عليك بأقرب وقت 👍"
+        "???? ?? ???????? ????? ??? ?? ??????. ???? ???????? ?????? ????? ???? ????? ??? ??"
       );
       return;
     }
@@ -849,29 +839,27 @@ export async function handleIncomingMessage(from, msg) {
     current.time &&
     current.bookingDate &&
     current.therapistGender &&
-    !isSlotAvailable(
-      usersDB,
+    !(await databaseSlotAvailable(
       current.bookingDate,
       current.time,
       current.therapistGender,
       current.peopleCount || 1
-    )
+    ))
   ) {
-    const options = getAvailableSlots(
-      usersDB,
+    const options = (await databaseAvailableSlots(
       current.bookingDate,
       current.therapistGender,
       current.peopleCount || 1
-    ).join("، ");
+    )).join("? ");
 
     current.time = null;
 
     await reply(
       from,
-      `هذا الوقت غير متاح حالياً.
-الأوقات المتاحة: ${options}
+      `??? ????? ??? ???? ??????.
+??????? ???????: ${options}
 
-وش الوقت المناسب لك؟`
+?? ????? ??????? ???`
     );
     return;
   }
@@ -902,3 +890,13 @@ export async function handleIncomingMessage(from, msg) {
   current.awaitingConfirm = true;
   await reply(from, buildConfirmationMessage(current));
 }
+
+export async function handleIncomingMessage(from, msg) {
+  const user = await loadUserStateFromDatabase(from);
+  try {
+    await processIncomingMessage(from, msg, user);
+  } finally {
+    await saveConversationState(from, user);
+  }
+}
+
