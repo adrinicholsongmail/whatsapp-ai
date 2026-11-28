@@ -41,21 +41,36 @@ export function isSlotAvailable(
   bookingDate,
   time,
   therapistGender,
-  peopleCount = 1
+  peopleCount = 1,
+  excludeBookingId = null
 ) {
   if (!bookingDate) return false;
   if (!AVAILABLE_SLOTS.includes(time)) return false;
   if (!therapistGender) return false;
 
-  const used = countBookingsAtDateTime(usersDB, bookingDate, time, therapistGender);
+  let used = 0;
+  for (const user of usersDB.values()) {
+    for (const booking of user.bookings || []) {
+      if (
+        booking.id !== excludeBookingId &&
+        (booking.status === "confirmed" || booking.status === "rescheduled") &&
+        booking.bookingDate === bookingDate &&
+        booking.time === time &&
+        booking.therapistGender === therapistGender
+      ) {
+        used += Number(booking.peopleCount || 1);
+      }
+    }
+  }
 
   return used + Number(peopleCount || 1) <= MAX_THERAPISTS[therapistGender];
 }
 
-export function getAvailableSlots(usersDB, bookingDate, therapistGender, peopleCount = 1) {
+export function getAvailableSlots(usersDB, bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null) {
   if (!therapistGender || !bookingDate) return AVAILABLE_SLOTS.slice(0, 5);
 
   return AVAILABLE_SLOTS.filter((slot) =>
-    isSlotAvailable(usersDB, bookingDate, slot, therapistGender, peopleCount)
+    isSlotAvailable(usersDB, bookingDate, slot, therapistGender, peopleCount, excludeBookingId)
   ).slice(0, 5);
 }
+
