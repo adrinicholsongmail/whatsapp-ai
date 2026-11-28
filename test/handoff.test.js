@@ -52,7 +52,7 @@ test("handoff alert uses the configured SMS recipient and sender without real de
 });
 
 
-test("handoff alert identifies the WhatsApp profile and opens the customer chat", () => {
+test("handoff alert identifies the WhatsApp profile and staff controls", () => {
   const body = formatHandoffAlert({
     customerPhone: "whatsapp:+966500000010",
     customerName: "Aisha",
@@ -61,7 +61,6 @@ test("handoff alert identifies the WhatsApp profile and opens the customer chat"
   });
   assert.ok(body.includes("Aisha (+966500000010)"));
   assert.ok(body.includes('Customer message: "I need help changing my booking."'));
-  assert.ok(body.includes("https://wa.me/966500000010"));
   assert.ok(body.includes("!reply +966500000010 | your message"));
   assert.ok(body.includes("!return +966500000010"));
 });
