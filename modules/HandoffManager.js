@@ -80,6 +80,8 @@ export async function handleStaffCommand(from, body) {
       return true;
     }
     await saveMessageToDatabase(command.customer, "assistant", command.message);
+    customer.current.latestHumanResponse = command.message;
+    await saveConversationState(command.customer, customer);
     if (customer.current.humanHandoffCaseId) {
       await recordHumanResponse(customer.current.humanHandoffCaseId, command.message);
     }

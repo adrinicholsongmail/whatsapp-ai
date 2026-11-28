@@ -253,8 +253,8 @@ test("allowlisted staff can reply through the business sender and return the sav
       Body: "!reply +966500000010 | I confirmed the price with the coordinator."
     });
     assert.equal(tables.customers[0].conversation_mode, "human");
-    assert.equal(tables.ai_learning_cases[0].human_response, "I confirmed the price with the coordinator.");
     assert.equal(tables.messages.at(-1).message, "I confirmed the price with the coordinator.");
+    assert.equal(tables.customers[0].conversation_state.latestHumanResponse, "I confirmed the price with the coordinator.");
 
     await handleIncomingMessage(staffPhone, { Body: "!return +966500000010" });
     assert.equal(tables.customers[0].conversation_mode, "ai");
