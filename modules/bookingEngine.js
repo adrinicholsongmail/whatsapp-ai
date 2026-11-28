@@ -61,14 +61,14 @@ async function databaseScheduleSnapshot(bookingDate) {
   return new Map([["database", { bookings }]]);
 }
 
-async function databaseSlotAvailable(bookingDate, time, therapistGender, peopleCount = 1, excludeBookingId = null) {
+async function databaseSlotAvailable(bookingDate, time, therapistGender, peopleCount = 1, excludeBookingId = null, duration = 60) {
   const schedule = await databaseScheduleSnapshot(bookingDate);
-  return isSlotAvailable(schedule, bookingDate, time, therapistGender, peopleCount, excludeBookingId);
+  return isSlotAvailable(schedule, bookingDate, time, therapistGender, peopleCount, excludeBookingId, duration);
 }
 
-async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null) {
+async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null, duration = 60) {
   const schedule = await databaseScheduleSnapshot(bookingDate);
-  return getAvailableSlots(schedule, bookingDate, therapistGender, peopleCount, excludeBookingId);
+  return getAvailableSlots(schedule, bookingDate, therapistGender, peopleCount, excludeBookingId, duration);
 }
 
 function isUnansweredBusinessQuestion(text = "") {
@@ -561,8 +561,8 @@ async function processIncomingMessage(from, msg, user) {
       return;
     }
 
-    if (!(await databaseSlotAvailable(newDate, newTime, booking.therapistGender, booking.peopleCount, booking.id))) {
-      const options = (await databaseAvailableSlots(newDate, booking.therapistGender, booking.peopleCount, booking.id)).join("? ");
+    if (!(await databaseSlotAvailable(newDate, newTime, booking.therapistGender, booking.peopleCount, booking.id, booking.duration))) {
+      const options = (await databaseAvailableSlots(newDate, booking.therapistGender, booking.peopleCount, booking.id, booking.duration)).join("? ");
 
       await reply(from, `??? ????? ??? ???? ??????.
 ??????? ???????: ${options}`);
@@ -573,7 +573,22 @@ async function processIncomingMessage(from, msg, user) {
     booking.time = newTime;
     booking.status = "rescheduled";
 
-    await updateBookingDateTimeInDatabase(booking.dbId || booking.id, newDate, newTime);
+    try {
+      await updateBookingDateTimeInDatabase(booking.dbId || booking.id, newDate, newTime, from);
+    } catch (error) {
+      if (error?.code !== "SLOT_UNAVAILABLE") throw error;
+      current.time = null;
+      current.bookingDate = newDate;
+      const options = (await databaseAvailableSlots(
+        newDate,
+        booking.therapistGender,
+        booking.peopleCount,
+        booking.id,
+        booking.duration
+      )).join("? ");
+      await reply(from, `?????? ????? ????. ?????? ????? ???: ${options}`);
+      return;
+    }
 
     current.reschedulingBookingId = null;
     current.time = null;
@@ -606,13 +621,17 @@ async function processIncomingMessage(from, msg, user) {
           current.bookingDate,
           current.time,
           current.therapistGender,
-          current.peopleCount
+          current.peopleCount,
+          null,
+          current.duration || 60
         ))
       ) {
         const options = (await databaseAvailableSlots(
           current.bookingDate,
           current.therapistGender,
-          current.peopleCount
+          current.peopleCount,
+          null,
+          current.duration || 60
         )).join("? ");
 
         current.time = null;
@@ -649,7 +668,24 @@ async function processIncomingMessage(from, msg, user) {
         date: new Date().toISOString()
       };
 
-      const dbBooking = await safeSaveBooking(from, localBooking);
+      let dbBooking;
+      try {
+        dbBooking = await safeSaveBooking(from, localBooking);
+      } catch (error) {
+        if (error?.code !== "SLOT_UNAVAILABLE") throw error;
+
+        current.time = null;
+        current.awaitingConfirm = false;
+        const options = (await databaseAvailableSlots(
+          current.bookingDate,
+          current.therapistGender,
+          current.peopleCount || 1,
+          null,
+          current.duration || 60
+        )).join("? ");
+        await reply(from, `?????? ????? ????. ??????? ??????? ????: ${options}`);
+        return;
+      }
       localBooking.dbId = dbBooking?.id || null;
       localBooking.id = dbBooking?.id || localBooking.id;
 
@@ -843,13 +879,17 @@ async function processIncomingMessage(from, msg, user) {
       current.bookingDate,
       current.time,
       current.therapistGender,
-      current.peopleCount || 1
+      current.peopleCount || 1,
+      null,
+      current.duration || 60
     ))
   ) {
     const options = (await databaseAvailableSlots(
       current.bookingDate,
       current.therapistGender,
-      current.peopleCount || 1
+      current.peopleCount || 1,
+      null,
+      current.duration || 60
     )).join("? ");
 
     current.time = null;
