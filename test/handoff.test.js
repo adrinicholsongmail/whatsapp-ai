@@ -50,3 +50,18 @@ test("handoff alert uses the configured SMS recipient and sender without real de
     else process.env.NODE_ENV = oldNodeEnv;
   }
 });
+
+
+test("handoff alert identifies the WhatsApp profile and opens the customer chat", () => {
+  const body = formatHandoffAlert({
+    customerPhone: "whatsapp:+966500000010",
+    customerName: "Aisha",
+    lastMessage: "I need help changing my booking.",
+    category: "customer request"
+  });
+  assert.match(body, /Aisha \\(\\+966500000010\\)/);
+  assert.match(body, /Customer message: "I need help changing my booking\\."/);
+  assert.match(body, /https:\\/\\/wa\\.me\\/966500000010/);
+  assert.match(body, /!reply \\+966500000010 \\| your message/);
+  assert.match(body, /!return \\+966500000010/);
+});
