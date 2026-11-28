@@ -152,21 +152,21 @@ export async function saveBookingToDatabase(phone, booking) {
   const { data, error } = await db.rpc("create_booking_if_available", {
     p_customer_id: customer.id,
     p_phone: phone,
-    p_massage_type: booking.type,
+    p_massage_type: booking.type ?? null,
     p_duration: Number(booking.duration),
     p_people_count: Number(booking.peopleCount || 1),
-    p_customer_gender: booking.customerGender,
-    p_therapist_gender: booking.therapistGender,
-    p_booking_for: booking.bookingFor,
+    p_customer_gender: booking.customerGender ?? null,
+    p_therapist_gender: booking.therapistGender ?? null,
+    p_booking_for: booking.bookingFor ?? null,
     p_gift_card: Boolean(booking.giftCard),
     p_add_ons: booking.addOns || [],
     p_booking_date: booking.bookingDate,
     p_booking_time: booking.time,
-    p_location_link: booking.location,
-    p_address_type: booking.addressType,
-    p_address_details: booking.addressDetails,
-    p_assessment_answer: booking.assessmentAnswer,
-    p_amount_paid: booking.amountPaid
+    p_location_link: booking.location ?? null,
+    p_address_type: booking.addressType ?? null,
+    p_address_details: booking.addressDetails ?? null,
+    p_assessment_answer: booking.assessmentAnswer ?? null,
+    p_amount_paid: booking.amountPaid ?? null
   });
 
   if (error) {
