@@ -5,40 +5,63 @@ import { createClient } from "@supabase/supabase-js";
 const supabaseUrl = process.env.SUPABASE_URL;
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
-export const supabase =
+export let supabase =
   supabaseUrl && supabaseServiceKey
     ? createClient(supabaseUrl, supabaseServiceKey)
     : null;
 
-export async function getOrCreateCustomer(phone) {
-  if (!supabase) return null;
+export function setDatabaseClientForTests(client) {
+  supabase = client;
+}
 
-  const { data: existing } = await supabase
+function requireDatabase() {
+  if (!supabase) {
+    const error = new Error("Supabase is required; conversation state must not fall back to memory.");
+    error.code = "DATABASE_NOT_CONFIGURED";
+    throw error;
+  }
+  return supabase;
+}
+
+export async function getOrCreateCustomer(phone) {
+  const db = requireDatabase();
+
+  const { data: existing, error: lookupError } = await db
     .from("customers")
     .select("*")
     .eq("phone", phone)
     .maybeSingle();
 
+  if (lookupError) throw lookupError;
   if (existing) return existing;
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("customers")
     .insert([{ phone, conversation_mode: "ai" }])
     .select()
     .single();
 
+  if (error?.code === "23505") {
+    const { data: concurrentCustomer, error: retryError } = await db
+      .from("customers")
+      .select("*")
+      .eq("phone", phone)
+      .single();
+    if (retryError) throw retryError;
+    return concurrentCustomer;
+  }
   if (error) {
     console.error("Create customer error:", error);
-    return null;
+    throw error;
   }
 
   return data;
 }
 
 export async function getCustomerBookings(phone) {
-  if (!supabase) return [];
+  const db = requireDatabase();
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("bookings")
     .select("*")
     .eq("phone", phone)
@@ -46,10 +69,23 @@ export async function getCustomerBookings(phone) {
 
   if (error) {
     console.error("Load bookings error:", error);
-    return [];
+    throw error;
   }
 
   return data || [];
+}
+
+export async function getAllActiveBookings(bookingDate = null) {
+  const db = requireDatabase();
+  let query = db
+    .from("bookings")
+    .select("*")
+    .in("status", ["confirmed", "rescheduled"]);
+  if (bookingDate) query = query.eq("booking_date", bookingDate);
+
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data || []).map(mapDbBookingToLocal);
 }
 
 export function mapDbBookingToLocal(b) {
@@ -79,26 +115,26 @@ export function mapDbBookingToLocal(b) {
 export async function loadUserStateFromDatabase(phone) {
   const customer = await getOrCreateCustomer(phone);
   const bookings = await getCustomerBookings(phone);
+  const conversationState = customer.conversation_state || {};
 
   return {
     bookings: bookings.map(mapDbBookingToLocal),
-    current: {
-      mode: customer?.conversation_mode || "ai"
-    },
+    current: { ...conversationState, mode: customer.conversation_mode || conversationState.mode || "ai" },
     profile: {
       hasReceivedPromo: !!customer,
       totalBookings: bookings.length,
-      customerSummary: customer?.customer_summary || "عميل جديد."
+      customerSummary: customer?.customer_summary || "???? ????."
     }
   };
 }
 
 export async function saveMessageToDatabase(phone, role, message) {
-  if (!supabase || !message) return;
+  if (!message) return;
+  const db = requireDatabase();
 
   const customer = await getOrCreateCustomer(phone);
 
-  await supabase.from("messages").insert([
+  const { error } = await db.from("messages").insert([
     {
       customer_id: customer?.id || null,
       phone,
@@ -106,14 +142,15 @@ export async function saveMessageToDatabase(phone, role, message) {
       message
     }
   ]);
+  if (error) throw error;
 }
 
 export async function saveBookingToDatabase(phone, booking) {
-  if (!supabase) return null;
+  const db = requireDatabase();
 
   const customer = await getOrCreateCustomer(phone);
 
-  const { data, error } = await supabase
+  const { data, error } = await db
     .from("bookings")
     .insert([
       {
@@ -142,28 +179,31 @@ export async function saveBookingToDatabase(phone, booking) {
 
   if (error) {
     console.error("Save booking error:", error);
-    return null;
+    throw error;
   }
 
   return data;
 }
 
 export async function updateBookingStatusInDatabase(bookingId, status) {
-  if (!supabase || !bookingId) return;
+  if (!bookingId) return;
+  const db = requireDatabase();
 
-  await supabase
+  const { error } = await db
     .from("bookings")
     .update({
       status,
       updated_at: new Date().toISOString()
     })
     .eq("id", bookingId);
+  if (error) throw error;
 }
 
 export async function updateBookingDateTimeInDatabase(bookingId, bookingDate, time) {
-  if (!supabase || !bookingId) return;
+  if (!bookingId) return;
+  const db = requireDatabase();
 
-  await supabase
+  const { error } = await db
     .from("bookings")
     .update({
       booking_date: bookingDate,
@@ -172,31 +212,51 @@ export async function updateBookingDateTimeInDatabase(bookingId, bookingDate, ti
       updated_at: new Date().toISOString()
     })
     .eq("id", bookingId);
+  if (error) throw error;
 }
 
 export async function updateBookingFieldsInDatabase(bookingId, fields = {}) {
-  if (!supabase || !bookingId) return;
+  if (!bookingId) return;
+  const db = requireDatabase();
 
-  await supabase
+  const { error } = await db
     .from("bookings")
     .update({
       ...fields,
       updated_at: new Date().toISOString()
     })
     .eq("id", bookingId);
+  if (error) throw error;
 }
 
 export async function updateCustomerConversationMode(phone, mode) {
-  if (!supabase) return;
+  const db = requireDatabase();
 
   const customer = await getOrCreateCustomer(phone);
   if (!customer) return;
 
-  await supabase
+  const { error } = await db
     .from("customers")
     .update({
       conversation_mode: mode,
       updated_at: new Date().toISOString()
     })
     .eq("phone", phone);
+  if (error) throw error;
 }
+
+export async function saveConversationState(phone, user) {
+  const db = requireDatabase();
+  const customer = await getOrCreateCustomer(phone);
+  const current = user?.current || {};
+  const { error } = await db
+    .from("customers")
+    .update({
+      conversation_mode: current.mode || "ai",
+      conversation_state: current,
+      updated_at: new Date().toISOString()
+    })
+    .eq("id", customer.id);
+  if (error) throw error;
+}
+
