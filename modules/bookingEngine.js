@@ -10,6 +10,7 @@ import {
   updateCustomerConversationMode,
   loadUserStateFromDatabase,
   saveConversationState,
+  getDailyTherapistCapacity,
   getAllActiveBookings
 } from "./database.js";
 import { saveLearningCase } from "./LearningEngine.js";
@@ -54,21 +55,36 @@ import {
   getPeopleQuestion,
   getGenderQuestion
 } from "./BookingExtractor.js";
-import { isSlotAvailable, getAvailableSlots } from "./Scheduler.js";
+import { isSlotAvailable, getAvailableSlots, earlierOpenings } from "./Scheduler.js";
 
 async function databaseScheduleSnapshot(bookingDate) {
   const bookings = await getAllActiveBookings(bookingDate);
   return new Map([["database", { bookings }]]);
 }
 
+function isUpcomingSlot(date, time) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+  }).formatToParts();
+  const clock = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return date + "T" + time > clock.year + "-" + clock.month + "-" + clock.day + "T" + clock.hour + ":" + clock.minute;
+}
+
 async function databaseSlotAvailable(bookingDate, time, therapistGender, peopleCount = 1, excludeBookingId = null, duration = 60) {
-  const schedule = await databaseScheduleSnapshot(bookingDate);
-  return isSlotAvailable(schedule, bookingDate, time, therapistGender, peopleCount, excludeBookingId, duration);
+  if (!bookingDate || !time || !isUpcomingSlot(bookingDate, time)) return false;
+  const [schedule, capacity] = await Promise.all([
+    databaseScheduleSnapshot(bookingDate), getDailyTherapistCapacity(bookingDate, therapistGender)
+  ]);
+  return isSlotAvailable(schedule, bookingDate, time, therapistGender, peopleCount, excludeBookingId, duration, capacity);
 }
 
 async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount = 1, excludeBookingId = null, duration = 60) {
-  const schedule = await databaseScheduleSnapshot(bookingDate);
-  return getAvailableSlots(schedule, bookingDate, therapistGender, peopleCount, excludeBookingId, duration);
+  const [schedule, capacity] = await Promise.all([
+    databaseScheduleSnapshot(bookingDate), getDailyTherapistCapacity(bookingDate, therapistGender)
+  ]);
+  return getAvailableSlots(schedule, bookingDate, therapistGender, peopleCount, excludeBookingId, duration, capacity, Infinity)
+    .filter((time) => isUpcomingSlot(bookingDate, time)).slice(0, 5);
 }
 
 function isUnansweredBusinessQuestion(text = "") {
@@ -925,6 +941,22 @@ async function processIncomingMessage(from, msg, user) {
       learnedSomething || justStarted ? nextQuestion : getClarifiedQuestion(nextQuestion)
     );
     return;
+  }
+
+  if (current.earlierOptionsOfferedFor !== current.bookingDate) {
+    const earlier = earlierOpenings(await databaseAvailableSlots(
+      current.bookingDate, current.therapistGender, current.peopleCount, null, current.duration
+    ), current.time);
+    if (earlier.length) {
+      const requested = current.time;
+      current.earlierOptionsOfferedFor = current.bookingDate;
+      current.time = null;
+      const arabic = /[\u0600-\u06ff]/.test(rawText);
+      await reply(from, arabic
+        ? `عندنا أوقات أبكر: ${earlier.join("، ")}. يناسبك أحدها؟ وإذا تفضل ${requested} اكتب الوقت مرة ثانية.`
+        : `We have earlier openings at ${earlier.join(", ")}. Would one of those work? If you prefer ${requested}, just send that time again.`);
+      return;
+    }
   }
 
   current.awaitingConfirm = true;
