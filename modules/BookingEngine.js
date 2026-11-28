@@ -204,7 +204,7 @@ async function handoffForPriceReview(from, user, text, current) {
     category: "pricing"
   });
   current.humanHandoffCaseId = learningCase?.id || null;
-  const notified = await sendHandoffAlert({ customerPhone: from, reason: "price_not_verified", category: "pricing" });
+  const notified = await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: text, reason: "price_not_verified", category: "pricing" });
   const isArabic = /[\u0600-\u06ff]/.test(text);
   await reply(from, isArabic
     ? "أراجع السعر الدقيق مع المنسقة وأرجع لك قبل تأكيد الحجز."
@@ -444,7 +444,7 @@ async function processIncomingMessage(from, msg, user) {
     if (!saved) throw new Error("Could not save complaint for review.");
     await setMode(from, user, "human");
     current.humanHandoffCaseId = saved.id;
-    await sendHandoffAlert({ customerPhone: from, reason: "complaint_requires_verification", category: "complaint" });
+    await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: `${current.complaintDetailsPending} ${rawText}`, reason: "complaint_requires_verification", category: "complaint" });
     delete current.complaintDetailsPending;
     await reply(from, arabicMessage ? "وصلت التفاصيل، بنراجعها ونرجع لك." : "Thanks for the details. We’ll review them and get back to you.");
     return;
@@ -553,7 +553,7 @@ async function processIncomingMessage(from, msg, user) {
       category: "customer_request"
     });
     current.humanHandoffCaseId = learningCase?.id || null;
-    const notified = await sendHandoffAlert({ customerPhone: from, reason: "customer_requested_human", category: "customer request" });
+    const notified = await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: rawText, reason: "customer_requested_human", category: "customer request" });
     await reply(from, notified
       ? "I've alerted the coordinator. They'll continue with you here."
       : "I've saved your request for the coordinator. Our team will follow up here.");
@@ -906,7 +906,7 @@ async function processIncomingMessage(from, msg, user) {
         category: "ai_fallback"
       });
       current.humanHandoffCaseId = learningCase?.id || null;
-      await sendHandoffAlert({ customerPhone: from, reason: aiResult.reason || "ai_fallback_handoff", category: "AI review" });
+      await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: rawText || text, reason: aiResult.reason || "ai_fallback_handoff", category: "AI review" });
     }
 
     await reply(from, aiResult.reply);
@@ -1012,6 +1012,8 @@ async function processIncomingMessage(from, msg, user) {
 export async function handleIncomingMessage(from, msg) {
   if (await handleStaffCommand(from, msg.Body || "")) return;
   const user = await loadUserStateFromDatabase(from);
+  const profileName = String(msg.ProfileName || "").trim().slice(0, 80);
+  if (profileName) user.current.customerProfileName = profileName;
   try {
     await processIncomingMessage(from, msg, user);
   } finally {
