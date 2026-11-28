@@ -149,40 +149,33 @@ export async function saveBookingToDatabase(phone, booking) {
   const db = requireDatabase();
 
   const customer = await getOrCreateCustomer(phone);
-
-  const { data, error } = await db
-    .from("bookings")
-    .insert([
-      {
-        customer_id: customer?.id || null,
-        phone,
-        status: booking.status,
-        massage_type: booking.type,
-        duration: Number(booking.duration),
-        people_count: Number(booking.peopleCount || 1),
-        customer_gender: booking.customerGender,
-        therapist_gender: booking.therapistGender,
-        booking_for: booking.bookingFor,
-        gift_card: booking.giftCard || false,
-        add_ons: booking.addOns || [],
-        booking_date: booking.bookingDate,
-        booking_time: booking.time,
-        location_link: booking.location,
-        address_type: booking.addressType,
-        address_details: booking.addressDetails,
-        assessment_answer: booking.assessmentAnswer,
-        amount_paid: booking.amountPaid
-      }
-    ])
-    .select()
-    .single();
+  const { data, error } = await db.rpc("create_booking_if_available", {
+    p_customer_id: customer.id,
+    p_phone: phone,
+    p_massage_type: booking.type,
+    p_duration: Number(booking.duration),
+    p_people_count: Number(booking.peopleCount || 1),
+    p_customer_gender: booking.customerGender,
+    p_therapist_gender: booking.therapistGender,
+    p_booking_for: booking.bookingFor,
+    p_gift_card: Boolean(booking.giftCard),
+    p_add_ons: booking.addOns || [],
+    p_booking_date: booking.bookingDate,
+    p_booking_time: booking.time,
+    p_location_link: booking.location,
+    p_address_type: booking.addressType,
+    p_address_details: booking.addressDetails,
+    p_assessment_answer: booking.assessmentAnswer,
+    p_amount_paid: booking.amountPaid
+  });
 
   if (error) {
+    if (error.code === "23P01") error.code = "SLOT_UNAVAILABLE";
     console.error("Save booking error:", error);
     throw error;
   }
 
-  return data;
+  return Array.isArray(data) ? data[0] : data;
 }
 
 export async function updateBookingStatusInDatabase(bookingId, status) {
@@ -199,19 +192,16 @@ export async function updateBookingStatusInDatabase(bookingId, status) {
   if (error) throw error;
 }
 
-export async function updateBookingDateTimeInDatabase(bookingId, bookingDate, time) {
+export async function updateBookingDateTimeInDatabase(bookingId, bookingDate, time, phone) {
   if (!bookingId) return;
   const db = requireDatabase();
-
-  const { error } = await db
-    .from("bookings")
-    .update({
-      booking_date: bookingDate,
-      booking_time: time,
-      status: "rescheduled",
-      updated_at: new Date().toISOString()
-    })
-    .eq("id", bookingId);
+  const { error } = await db.rpc("reschedule_booking_if_available", {
+    p_booking_id: bookingId,
+    p_phone: phone,
+    p_booking_date: bookingDate,
+    p_booking_time: time
+  });
+  if (error?.code === "23P01") error.code = "SLOT_UNAVAILABLE";
   if (error) throw error;
 }
 
