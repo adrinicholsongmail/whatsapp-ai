@@ -17,6 +17,7 @@ import { saveLearningCase } from "./LearningEngine.js";
 import { sendFirstTimePromo } from "./NotificationEngine.js";
 import {
   getActiveBooking,
+  getPreviousAddress,
   setConversationMode,
   isHumanMode
 } from "./ConversationManager.js";
@@ -123,13 +124,6 @@ function getNextMissingQuestion(current) {
 
   if (!current.duration) return "كم المدة؟ 60 أو 75 أو 90 أو 120 دقيقة؟";
 
-  if (!current.upsellAsked) {
-    return `تحب تضيف شيء على الجلسة؟
-
-1️⃣ لا، كمل الحجز
-2️⃣ إضافة حجامة
-3️⃣ إضافة ديكور`;
-  }
 
   if (current.askingPeopleCount) return "كم عدد الأشخاص للجلسة؟";
   if (!current.peopleCount) return getPeopleQuestion();
@@ -508,8 +502,36 @@ async function processIncomingMessage(from, msg, user) {
     }
   }
 
+  if (!getActiveBooking(user)) {
+    delete current.awaitingExistingBookingChoice;
+    delete current.existingBookingContext;
+    delete current.changingExistingField;
+    delete current.reschedulingBookingId;
+    delete current.pendingCancelBookingId;
+  }
+
+  if (!isHumanMode(user) && /^(?:30|half an hour)$|\b30\s*[- ]?\s*(?:min(?:ute)?s?)\b|\bhalf[ -](?:an?[ -])?hour\b|(?:نص|نصف)\s*ساعة|30\s*دقيق/i.test(text)) {
+    await reply(from, arabicMessage
+      ? "ما نقدم مساج لمدة نصف ساعة. المدد المتاحة 60 أو 75 أو 90 أو 120 دقيقة. أي مدة تناسبك؟"
+      : "We don’t offer 30-minute massages. Which duration works for you: 60, 75, 90, or 120 minutes?");
+    return;
+  }
+
+  if (!isHumanMode(user) && current.previousAddressPending) {
+    const previous = current.previousAddressPending;
+    if (/^(?:yes|same(?: address)?|نعم|اي|إي|ايوه|نفس العنوان)[.!؟]?$/i.test(text)) {
+      Object.assign(current, previous);
+      delete current.previousAddressPending;
+    } else if (/^(?:no|new(?: address)?|لا|عنوان جديد|غيره)[.!؟]?$/i.test(text)) {
+      delete current.previousAddressPending;
+      await reply(from, arabicMessage ? "أرسل موقع العنوان الجديد لو سمحت." : "Please send the new location pin.");
+      return;
+    }
+  }
+
   const beforeSilentSnapshot = getBookingSnapshot(current);
   extractBookingInfo(text, msg, current);
+  if (current.location) delete current.previousAddressPending;
   const afterSilentSnapshot = getBookingSnapshot(current);
 
   if (isHumanRequest(text)) {
@@ -675,7 +697,7 @@ async function processIncomingMessage(from, msg, user) {
   }
 
   if (current.awaitingConfirm) {
-    if (text.includes("نعم") || text.includes("yes")) {
+    if (/^(?:yes|confirm|i confirm|نعم|أكد|تأكيد|اكد)[.!؟]?$/i.test(text)) {
       if (
         !(await databaseSlotAvailable(
           current.bookingDate,
@@ -804,29 +826,6 @@ async function processIncomingMessage(from, msg, user) {
     }
   }
 
-  if (current.upsellAsked && !current.upsellDone) {
-    if (text.includes("1") || text.includes("لا") || text.includes("كمل")) {
-      current.upsellDone = true;
-    } else if (text.includes("2") || text.includes("حجام")) {
-      current.addOns = current.addOns || [];
-      if (!current.addOns.includes("حجامة")) current.addOns.push("حجامة");
-      current.upsellDone = true;
-    } else if (text.includes("3") || text.includes("ديكور")) {
-      current.addOns = current.addOns || [];
-      if (!current.addOns.includes("ديكور")) current.addOns.push("ديكور");
-      current.upsellDone = true;
-    } else {
-      await reply(
-        from,
-        getClarifiedQuestion(`اختر من الخيارات:
-
-1️⃣ لا، كمل الحجز
-2️⃣ إضافة حجامة
-3️⃣ إضافة ديكور`)
-      );
-      return;
-    }
-  }
 
   if (current.askingPeopleCount && !current.peopleCount) {
     const num = text.match(/\d+/);
@@ -842,7 +841,7 @@ async function processIncomingMessage(from, msg, user) {
     current.askingPeopleCount = false;
   }
 
-  if (current.peopleCount && current.duration && !current.customerGender && current.upsellDone) {
+  if (current.peopleCount && current.duration && !current.customerGender) {
     parseGender(text, current);
   }
 
@@ -943,18 +942,26 @@ async function processIncomingMessage(from, msg, user) {
   const afterSnapshot = getBookingSnapshot(current);
   const learnedSomething = beforeSnapshot !== afterSnapshot;
 
+  if (current.type && current.duration && current.peopleCount && current.customerGender &&
+      current.bookingDate && current.time && !current.location &&
+      !current.needsAssessment && !current.needsPainAssessment) {
+    const previous = getPreviousAddress(user);
+    if (previous && !current.previousAddressOffered) {
+      const { location, addressType, addressDetails } = previous;
+      current.previousAddressPending = { location, addressType, addressDetails };
+      current.previousAddressOffered = true;
+    }
+    if (current.previousAddressPending) {
+      await reply(from, arabicMessage
+        ? "هل الموعد على نفس عنوان آخر زيارة؟ قل نعم أو أرسل موقع العنوان الجديد."
+        : "Is this at the same address as your last visit? Reply yes or send the new location pin.");
+      return;
+    }
+  }
+
   const nextQuestion = getNextMissingQuestion(current);
 
   if (nextQuestion) {
-    if (
-      current.type &&
-      current.duration &&
-      !current.upsellAsked &&
-      !current.needsAssessment &&
-      !current.needsPainAssessment
-    ) {
-      current.upsellAsked = true;
-    }
 
     await reply(
       from,

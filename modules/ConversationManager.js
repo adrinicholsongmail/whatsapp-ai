@@ -14,10 +14,24 @@ export function createNewUser() {
   };
 }
 
-export function getActiveBooking(user) {
-  return user.bookings.find(
-    (b) => b.status === "confirmed" || b.status === "rescheduled"
-  );
+export function bookingStart(booking) {
+  const time = String(booking.time || "");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(booking.bookingDate) || !/^\d{2}:\d{2}(?::\d{2})?$/.test(time)) return NaN;
+  const clock = time.length === 5 ? time + ":00" : time;
+  return Date.parse(booking.bookingDate + "T" + clock + "+03:00");
+}
+
+export function getActiveBooking(user, now = Date.now()) {
+  return user.bookings.filter((booking) =>
+    ["confirmed", "rescheduled"].includes(booking.status) && bookingStart(booking) > now
+  ).sort((a, b) => bookingStart(a) - bookingStart(b))[0];
+}
+
+export function getPreviousAddress(user, now = Date.now()) {
+  return user.bookings.filter((booking) =>
+    ["confirmed", "rescheduled", "completed"].includes(booking.status) &&
+    bookingStart(booking) < now && booking.location && booking.addressType && booking.addressDetails
+  ).sort((a, b) => bookingStart(b) - bookingStart(a))[0];
 }
 
 export function setConversationMode(user, mode) {
