@@ -75,6 +75,14 @@ export async function getCustomerBookings(phone) {
   return data || [];
 }
 
+export async function getDailyTherapistCapacity(date, gender) {
+  const { data, error } = await requireDatabase().rpc("revive_daily_capacity", {
+    p_date: date, p_gender: gender
+  });
+  if (error) throw error;
+  return data;
+}
+
 export async function getAllActiveBookings(bookingDate = null) {
   const db = requireDatabase();
   let query = db
