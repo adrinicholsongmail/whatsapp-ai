@@ -1,4 +1,5 @@
 import twilio from "twilio";
+import { sendWaiaImageMessage, sendWaiaTextMessage } from "./waiaConnectClient.js";
 
 let client;
 
@@ -33,6 +34,9 @@ function getSender() {
 }
 
 export async function sendMessage(to, body) {
+  if ((process.env.WHATSAPP_PROVIDER || "twilio").toLowerCase() === "waia_connect") {
+    return sendWaiaTextMessage(to, body);
+  }
   if (useMockTransport()) {
     console.log("[MOCK] WhatsApp text message queued.");
     return null;
@@ -55,6 +59,9 @@ export async function sendSmsMessage(to, body) {
 
 export async function sendMediaMessage(to, body, mediaUrl) {
   if (!mediaUrl) return sendMessage(to, body);
+  if ((process.env.WHATSAPP_PROVIDER || "twilio").toLowerCase() === "waia_connect") {
+    return sendWaiaImageMessage(to, body, mediaUrl);
+  }
   if (useMockTransport()) {
     console.log("[MOCK] WhatsApp media message queued.");
     return null;

@@ -257,3 +257,21 @@ export async function saveConversationState(phone, user) {
     .eq("id", customer.id);
   if (error) throw error;
 }
+
+export async function claimWhatsAppWebhookEvent(eventId, eventType) {
+  const { data, error } = await requireDatabase().rpc("claim_whatsapp_webhook_event", {
+    p_event_id: eventId,
+    p_event_type: eventType
+  });
+  if (error) throw error;
+  return data === true;
+}
+
+export async function finishWhatsAppWebhookEvent(eventId, status, errorCode = null) {
+  const { error } = await requireDatabase().rpc("finish_whatsapp_webhook_event", {
+    p_event_id: eventId,
+    p_status: status,
+    p_error: errorCode
+  });
+  if (error) throw error;
+}
