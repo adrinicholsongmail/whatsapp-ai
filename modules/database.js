@@ -231,6 +231,17 @@ export async function saveMarketingCampaign({ sourceId, name, startDate, endDate
   return data;
 }
 
+export async function getStaffBookings(bookingDate) {
+  const { data, error } = await requireDatabase()
+    .from("analytics_booking_operations")
+    .select("id,phone,status,booking_date,booking_time,massage_type,duration,people_count,quoted_amount_sar,therapists")
+    .eq("booking_date", bookingDate)
+    .order("booking_time")
+    .limit(15);
+  if (error) throw error;
+  return data || [];
+}
+
 export async function getAnalyticsReport(startDate, endDate) {
   const db = requireDatabase();
   const [funnelResult, serviceResult, therapistResult] = await Promise.all([
