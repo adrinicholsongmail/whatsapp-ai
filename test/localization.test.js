@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { detectLanguage, localizeReply } from "../modules/localization.js";
+import { planBusinessKnowledgeReply } from "../modules/ConversationPlanner.js";
 import {
   getPainAssessmentQuestion,
   getServiceMenuMessage,
@@ -42,6 +43,37 @@ test("all fixed booking prompts render in English for an English conversation", 
     const result = localizeReply(prompt, "en");
     assert.equal(hasArabic(result), false, "English reply should contain no Arabic: " + result);
   }
+});
+
+test("English FAQ answers and their follow-up booking questions contain no Arabic", () => {
+  const cases = [
+    ["Where are you located?", "We currently offer home massage in Jubail only"],
+    ["What is your cancellation policy?", "What day would you like?"],
+    ["Which massage is best?", "It depends on your goal"],
+    ["What payment methods do you accept?", "Payment methods depend"],
+    ["Do you offer professional services only?", "We offer professional massage only"]
+  ];
+  for (const [text, expected] of cases) {
+    const result = planBusinessKnowledgeReply({
+      text: text.toLowerCase(),
+      current: { language: "en" },
+      getNextMissingQuestion: () => null
+    });
+    assert.ok(result, "Expected an FAQ response for " + text);
+    assert.match(result, new RegExp(expected, "i"));
+    assert.equal(hasArabic(result), false, "English FAQ should contain no Arabic: " + result);
+  }
+});
+
+test("English cupping add-on response is localized", () => {
+  const current = { language: "en", type: "استرخاء", duration: 60, peopleCount: 1 };
+  const result = planBusinessKnowledgeReply({
+    text: "can i add cupping",
+    current,
+    getNextMissingQuestion: () => null
+  });
+  assert.match(result, /Yes, we can add cupping/);
+  assert.equal(hasArabic(result), false);
 });
 
 test("clarification replies preserve the question while translating the wrapper", () => {
