@@ -610,10 +610,19 @@ async function processIncomingMessage(from, msg, user) {
   }
 
   if (isHumanMode(user)) {
-    console.log("Human mode active. AI silent.", {
-      changed: beforeSilentSnapshot !== afterSilentSnapshot,
-      current
+    console.log("Human mode active. AI silent; notifying staff of customer follow-up.", {
+      changed: beforeSilentSnapshot !== afterSilentSnapshot
     });
+    const notified = await sendHandoffAlert({
+      customerPhone: from,
+      customerName: current.customerProfileName,
+      lastMessage: rawText || text,
+      reason: "customer_replied_during_handoff",
+      category: "customer reply awaiting staff"
+    });
+    if (!notified) {
+      console.error("Follow-up handoff alert could not be delivered.");
+    }
     return;
   }
 
