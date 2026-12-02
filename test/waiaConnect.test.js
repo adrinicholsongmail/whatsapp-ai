@@ -84,7 +84,9 @@ test("WAIA inbound text event is handed to the existing booking flow exactly onc
   assert.deepEqual(received, ["whatsapp:+966500000000", {
     From: "whatsapp:+966500000000",
     Body: "Hello",
-    WaId: "wamid_1"
+    WaId: "966500000000",
+    ProviderMessageId: "wamid_1",
+    Referral: {}
   }]);
   assert.deepEqual(await handleWaiaEvent(event, deps), { status: "duplicate" });
   assert.equal(claimed, 2);
