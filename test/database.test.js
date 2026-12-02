@@ -34,6 +34,7 @@ function createFakeSupabase(rpcError = null) {
     eq(field, value) { this.filters.push([field, value]); return this; }
     in(field, values) { this.filters.push([field, values, "in"]); return this; }
     order() { return this; }
+    limit() { return this; }
     maybeSingle() { return this.execute(true); }
     single() { return this.execute(true); }
     then(resolve, reject) { return this.execute(false).then(resolve, reject); }
