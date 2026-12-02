@@ -377,16 +377,21 @@ async function handleExistingBookingNaturalRequest({
   if (isCancelIntent(text)) {
     current.pendingCancelBookingId = activeBooking.id;
 
-    await reply(
-      from,
-      `أكيد، تبغى تلغي الحجز؟
+    await reply(from, current.language === "en"
+      ? `Would you like to cancel this booking?
+
+💆 ${englishMassageType(activeBooking.type)}
+📅 ${formatDateForLanguage(activeBooking.bookingDate, "en")}
+🕐 ${activeBooking.time}
+
+Reply YES to confirm cancellation, or NO to keep the booking.`
+      : `أكيد، تبغى تلغي الحجز؟
 
 💆 ${activeBooking.type}
 📅 ${formatDateArabic(activeBooking.bookingDate)}
 🕐 ${activeBooking.time}
 
-اكتب نعم للتأكيد أو لا للإبقاء على الحجز.`
-    );
+اكتب نعم للتأكيد أو لا للإبقاء على الحجز.`);
     return true;
   }
 
@@ -597,9 +602,10 @@ async function processIncomingMessage(from, msg, user) {
     });
     current.humanHandoffCaseId = learningCase?.id || null;
     const notified = await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: rawText, reason: "customer_requested_human", category: "customer request" });
-    await reply(from, notified
-      ? "I've alerted the coordinator. They'll continue with you here."
-      : "I've saved your request for the coordinator. Our team will follow up here.");
+    await reply(from, arabicMessage
+      ? notified ? "تم تنبيه المنسقة، وبتكمل معك هنا." : "سجلت طلبك للمنسقة، وبيتواصلون معك هنا."
+      : notified ? "I've alerted the coordinator. They'll continue with you here."
+        : "I've saved your request for the coordinator. Our team will follow up here.");
     return;
   }
 
@@ -731,13 +737,15 @@ async function processIncomingMessage(from, msg, user) {
     current.time = null;
     current.bookingDate = null;
 
-    await reply(
-      from,
-      `تم تغيير الموعد ✅
+    await reply(from, current.language === "en"
+      ? `Appointment rescheduled ✅
+
+📅 ${formatDateForLanguage(newDate, "en")}
+🕐 ${newTime}`
+      : `تم تغيير الموعد ✅
 
 📅 ${formatDateArabic(newDate)}
-🕐 ${newTime}`
-    );
+🕐 ${newTime}`);
     return;
   }
 
@@ -828,9 +836,21 @@ async function processIncomingMessage(from, msg, user) {
 
       user.bookings.push(localBooking);
 
-      await reply(
-        from,
-        `تم الحجز ✅
+      await reply(from, current.language === "en"
+        ? `Booking confirmed ✅
+
+💆 ${englishMassageType(localBooking.type)}
+⏱ ${localBooking.duration} minutes
+👥 People: ${localBooking.peopleCount}
+🧑‍⚕️ Therapist: ${localBooking.therapistGender === "male" ? "Male therapist" : "Female therapist"}
+📅 ${formatDateForLanguage(localBooking.bookingDate, "en")}
+🕐 ${localBooking.time}
+📍 ${localBooking.location}
+🏠 ${localBooking.addressDetails}
+💰 Total: ${localBooking.amountPaid} SAR
+
+To make another booking, reply: NEW BOOKING.`
+        : `تم الحجز ✅
 
 💆 ${localBooking.type}
 ⏱ ${localBooking.duration} دقيقة
