@@ -4,7 +4,7 @@ const KNOWLEDGE = [
   {
     id: "home_service_only",
     category: "business",
-    keywords: ["فرع", "محل", "موقعكم", "وين موقعكم", "location", "branch"],
+    keywords: ["فرع", "محل", "موقعكم", "وين موقعكم", "location", "branch", "where are you located"],
     answer: "حالياً شغلنا مساج منزلي فقط داخل الجبيل، وما عندنا فرع استقبال."
   },
   {
