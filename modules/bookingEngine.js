@@ -15,7 +15,7 @@ import {
   getDailyTherapistCapacity,
   getAllActiveBookings
 } from "./database.js";
-import { saveLearningCase } from "./LearningEngine.js";
+import { findLearnedAnswer, saveLearningCase } from "./LearningEngine.js";
 import { sendFirstTimePromo } from "./NotificationEngine.js";
 import {
   getActiveBooking,
@@ -627,6 +627,12 @@ async function processIncomingMessage(from, msg, user) {
   }
 
   if (isUnverifiedPaymentMethodQuestion(text)) {
+    const learnedAnswer = await findLearnedAnswer(rawText || text, { category: "payment" });
+    if (learnedAnswer) {
+      await reply(from, learnedAnswer);
+      return;
+    }
+
     await setMode(from, user, "human");
     const learningCase = await saveLearningCase({
       phone: from,
@@ -985,6 +991,12 @@ To make another booking, reply: NEW BOOKING.`
   }
 
   if (isUnansweredBusinessQuestion(text)) {
+    const learnedAnswer = await findLearnedAnswer(rawText || text, { category: "ai_fallback" });
+    if (learnedAnswer) {
+      await reply(from, learnedAnswer);
+      return;
+    }
+
     const aiResult = await handleAI(rawText || text, from, {
       bookingInProgress: Boolean(current.type || current.duration || current.bookingDate || current.time),
       missingField: getNextMissingQuestion(current)
@@ -1002,6 +1014,7 @@ To make another booking, reply: NEW BOOKING.`
       });
       current.humanHandoffCaseId = learningCase?.id || null;
       await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: rawText || text, reason: aiResult.reason || "ai_fallback_handoff", category: "AI review" });
+      return;
     }
 
     await reply(from, aiResult.reply);
