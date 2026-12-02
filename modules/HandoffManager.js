@@ -107,6 +107,7 @@ async function buildStaffReport(period) {
   const conversions = sum(data.funnel, "converted_sessions");
   const bookings = sum(data.funnel, "bookings_created");
   const quoted = sum(data.funnel, "quoted_sar");
+  const paid = sum(data.services, "verified_paid_sar");
   const serviceTotals = new Map();
   for (const row of data.services) serviceTotals.set(row.service, (serviceTotals.get(row.service) || 0) + Number(row.bookings || 0));
   const topServices = [...serviceTotals].sort((a, b) => b[1] - a[1]).slice(0, 3);
@@ -119,6 +120,7 @@ Contacts: ${contacts}
 Bookings: ${bookings}
 Contact-to-booking: ${conversion}%
 Quoted value: ${quoted.toFixed(2)} SAR
+Verified collected: ${paid.toFixed(2)} SAR
 Top services: ${topServices.map(([name, count]) => `${name} (${count})`).join(", ") || "No data"}
 Therapist bookings: ${topTherapists.map(([name, count]) => `${name} (${count})`).join(", ") || "No assignments yet"}`;
 }
