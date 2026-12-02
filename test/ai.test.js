@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { handleAI } from "../modules/ai.js";
+import { handleAI, isUnansweredBusinessQuestion } from "../modules/ai.js";
 
 test("AI fallback hands unverified questions to a human when no key is configured", async () => {
   const previousKey = process.env.OPENAI_API_KEY;
@@ -13,4 +13,21 @@ test("AI fallback hands unverified questions to a human when no key is configure
   } finally {
     if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
   }
+});
+
+
+test("unmatched service questions trigger automatic handoff without requiring a human request", () => {
+  assert.equal(isUnansweredBusinessQuestion("Do you serve Dhahran?"), true);
+  assert.equal(isUnansweredBusinessQuestion("Can I get a female therapist?"), true);
+  assert.equal(isUnansweredBusinessQuestion("هل تقدمون خدمة في الخبر؟"), true);
+});
+
+test("simple booking requests continue through the booking flow", () => {
+  assert.equal(isUnansweredBusinessQuestion("Can I book for tonight?"), false);
+  assert.equal(isUnansweredBusinessQuestion("أبغى أحجز موعد بكرة"), false);
+});
+
+test("ordinary booking answers are not misclassified as questions", () => {
+  assert.equal(isUnansweredBusinessQuestion("Thursday at 7"), false);
+  assert.equal(isUnansweredBusinessQuestion("The same address"), false);
 });
