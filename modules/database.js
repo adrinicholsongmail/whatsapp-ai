@@ -136,21 +136,96 @@ export async function loadUserStateFromDatabase(phone) {
   };
 }
 
-export async function saveMessageToDatabase(phone, role, message) {
+export async function saveMessageToDatabase(phone, role, message, metadata = {}) {
   if (!message) return;
   const db = requireDatabase();
 
-  const customer = await getOrCreateCustomer(phone);
+  if (role === "customer") {
+    const { error } = await db.rpc("record_inbound_whatsapp_message", {
+      p_phone: phone,
+      p_message: message,
+      p_provider_message_id: metadata.providerMessageId || null,
+      p_referral: metadata.referral || {}
+    });
+    if (error) throw error;
+    return;
+  }
 
-  const { error } = await db.from("messages").insert([
-    {
-      customer_id: customer?.id || null,
-      phone,
-      role,
-      message
-    }
-  ]);
+  const customer = await getOrCreateCustomer(phone);
+  const { error } = await db.from("messages").insert([{
+    customer_id: customer?.id || null,
+    phone,
+    role,
+    message,
+    provider_message_id: metadata.providerMessageId || null,
+    contact_session_id: metadata.contactSessionId || null
+  }]);
+  if (error?.code === "23505" && metadata.providerMessageId) return;
   if (error) throw error;
+}
+
+export async function updateCustomerProfile(phone, name, language) {
+  const db = requireDatabase();
+  const customer = await getOrCreateCustomer(phone);
+  const updates = { updated_at: new Date().toISOString() };
+  if (name) updates.name = String(name).trim().slice(0, 100);
+  if (language === "ar" || language === "en") updates.preferred_language = language;
+  const { error } = await db.from("customers").update(updates).eq("id", customer.id);
+  if (error) throw error;
+}
+
+export async function assignTherapistsToBooking(bookingId, therapistNames, staffPhone) {
+  const db = requireDatabase();
+  const requested = [...new Set(therapistNames.map((name) => String(name).trim()).filter(Boolean))];
+  if (!bookingId || !requested.length) throw new Error("Booking and therapist names are required.");
+  const { data: roster, error: rosterError } = await db.from("therapists").select("id,name").eq("active", true);
+  if (rosterError) throw rosterError;
+  const assigned = requested.map((name) => roster.find((row) => row.name.toLowerCase() === name.toLowerCase()));
+  if (assigned.some((row) => !row)) {
+    const error = new Error("One or more therapist names do not match the active roster.");
+    error.code = "THERAPIST_NOT_FOUND";
+    throw error;
+  }
+  const { data: booking, error: bookingError } = await db.from("bookings").select("id").eq("id", bookingId).maybeSingle();
+  if (bookingError) throw bookingError;
+  if (!booking) {
+    const error = new Error("Booking was not found.");
+    error.code = "BOOKING_NOT_FOUND";
+    throw error;
+  }
+  const { error: deleteError } = await db.from("booking_therapists").delete().eq("booking_id", bookingId);
+  if (deleteError) throw deleteError;
+  const { error } = await db.from("booking_therapists").insert(
+    assigned.map((row) => ({ booking_id: bookingId, therapist_id: row.id, assigned_by_phone: staffPhone }))
+  );
+  if (error) throw error;
+  return assigned.map((row) => row.name);
+}
+
+export async function recordBookingPayment({ bookingId, amount, method, staffPhone, sourceMessageId }) {
+  const db = requireDatabase();
+  const parsedAmount = Number(amount);
+  const cleanMethod = String(method || "").trim().slice(0, 40);
+  if (!bookingId || !Number.isFinite(parsedAmount) || parsedAmount <= 0 || !cleanMethod || !staffPhone) {
+    throw new Error("Booking, positive amount, payment method, and staff number are required.");
+  }
+  const { data: booking, error: bookingError } = await db.from("bookings").select("id").eq("id", bookingId).maybeSingle();
+  if (bookingError) throw bookingError;
+  if (!booking) {
+    const error = new Error("Booking was not found.");
+    error.code = "BOOKING_NOT_FOUND";
+    throw error;
+  }
+  const { data, error } = await db.from("booking_payments").insert([{
+    booking_id: bookingId,
+    amount_sar: parsedAmount,
+    method: cleanMethod,
+    recorded_by_phone: staffPhone,
+    source_message_id: sourceMessageId || null
+  }]).select().single();
+  if (error?.code === "23505" && sourceMessageId) return { duplicate: true };
+  if (error) throw error;
+  return data;
 }
 
 export async function saveBookingToDatabase(phone, booking) {
@@ -183,7 +258,26 @@ export async function saveBookingToDatabase(phone, booking) {
     throw error;
   }
 
-  return Array.isArray(data) ? data[0] : data;
+  const savedBooking = Array.isArray(data) ? data[0] : data;
+  if (savedBooking?.id) {
+    const { data: session, error: sessionError } = await db
+      .from("contact_sessions")
+      .select("id")
+      .eq("phone", phone)
+      .order("last_message_at", { ascending: false })
+      .maybeSingle();
+    if (sessionError) throw sessionError;
+    const { error: analyticsError } = await db
+      .from("bookings")
+      .update({
+        contact_session_id: session?.id || null,
+        quoted_amount_sar: booking.amountPaid ?? null,
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", savedBooking.id);
+    if (analyticsError) throw analyticsError;
+  }
+  return savedBooking;
 }
 
 export async function updateBookingStatusInDatabase(bookingId, status) {
