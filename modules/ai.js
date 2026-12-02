@@ -13,7 +13,29 @@ function getClient() {
 }
 
 function isArabic(text = "") {
-  return /[\u0600-\u06FF]/.test(text);
+  return /[\\u0600-\\u06FF]/.test(text);
+}
+
+/**
+ * Detect an unmatched customer question after deterministic booking and FAQ
+ * rules have had first chance to answer it. Basic booking requests continue
+ * through the booking flow instead of being escalated.
+ */
+export function isUnansweredBusinessQuestion(text = "") {
+  const message = String(text || "").trim().toLowerCase();
+  if (message.length < 3) return false;
+
+  const asksQuestion =
+    /[?؟]/.test(message) ||
+    /\\b(what|when|where|why|how|can|could|do|does|did|is|are|will|would|price|cost|hours|open|available|offer|discount|tell me|let me know)\\b/i.test(message) ||
+    /(?:كم|هل|وين|فين|متى|كيف|وش|ايش|إيش|السعر|الأسعار|دوام|موقع|خصم|عرض|تقدر|ممكن|عندكم|توفرون|تقدمون|هل يوجد)/i.test(message);
+  if (!asksQuestion) return false;
+
+  const simpleBookingRequest =
+    /\\b(i want to book|i'd like to book|can i book|could i book|book me|make (?:me )?a booking|reserve (?:a )?slot|schedule (?:a )?session)\\b/i.test(message) ||
+    /(?:ابي احجز|أبي أحجز|ابغى احجز|أبغى أحجز|احجز لي|احجزلي|حجز موعد|أبغى موعد|ابغى موعد)/i.test(message);
+
+  return !simpleBookingRequest;
 }
 
 function fallback(message, reason) {
