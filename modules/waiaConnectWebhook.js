@@ -69,7 +69,9 @@ async function handleReceivedMessage(event, deps) {
     await deps.handleIncomingMessage(customerPhone, {
       From: customerPhone,
       Body: text,
-      WaId: message.id || event.id
+      WaId: message.from,
+      ProviderMessageId: message.id || event.id,
+      Referral: message.referral || {}
     });
     return;
   }
