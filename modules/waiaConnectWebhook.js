@@ -9,6 +9,7 @@ import {
   updateCustomerConversationMode
 } from "./database.js";
 import { sendHandoffAlert } from "./HandoffManager.js";
+import { recordHumanResponse } from "./LearningEngine.js";
 import { sendMessage } from "./twilioClient.js";
 
 const MAX_WEBHOOK_AGE_SECONDS = 300;
@@ -49,6 +50,10 @@ async function handleDeviceEcho(event, deps) {
 
   const user = await deps.loadUserStateFromDatabase(customerPhone);
   user.current = { ...(user.current || {}), mode: "human", lastReplySource: "human" };
+  if (user.current.humanHandoffCaseId) {
+    await deps.recordHumanResponse(user.current.humanHandoffCaseId, body);
+  }
+  user.current.latestHumanResponse = body;
   await deps.updateCustomerConversationMode(customerPhone, "human");
   await deps.saveMessageToDatabase(customerPhone, "assistant", body);
   await deps.saveConversationState(customerPhone, user);
@@ -92,6 +97,7 @@ export async function handleWaiaEvent(event, overrides = {}) {
     updateCustomerConversationMode,
     sendHandoffAlert,
     sendMessage,
+    recordHumanResponse,
     ...overrides
   };
 
