@@ -42,7 +42,7 @@ import {
   normalizeMassageType
 } from "./BookingPolicy.js";
 import { planBusinessKnowledgeReply } from "./ConversationPlanner.js";
-import { handleAI } from "./ai.js";
+import { handleAI, isUnansweredBusinessQuestion } from "./ai.js";
 import { formatDateArabic } from "./DateParser.js";
 import {
   extractBookingInfo,
@@ -88,11 +88,6 @@ async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount 
     .filter((time) => isUpcomingSlot(bookingDate, time)).slice(0, 5);
 }
 
-function isUnansweredBusinessQuestion(text = "") {
-  const q = /[?؟]|\b(what|when|where|how|can|do|does|is|are|price|cost|hours|open|available|offer|discount)\b|(?:كم|هل|وين|فين|متى|كيف|وش|ايش|إيش|السعر|الأسعار|دوام|موقع|خصم|عرض)/i;
-  const topic = /\b(massage|therapist|booking|service|location|cancel|reschedule|late|arrival|couples|lymphatic|pedicure|manicure|hijama)\b|(?:مساج|جلسة|حجز|موعد|خدمة|خدمات|أخصائية|اخصائية|أخصائي|اخصائي|إلغاء|الغاء|تعديل|تأخير|وصول|استرخاء|رياضي|لمفاوي|حجامة|رجال|نساء|موقع|دوام|سعر|أسعار|السعر|خصم|عرض|أظافر|بدكير|منكير)/i;
-  return q.test(text) && topic.test(text);
-}
 
 async function safeSaveMessage(phone, role, message) {
   await saveMessageToDatabase(phone, role, message);
