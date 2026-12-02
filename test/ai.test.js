@@ -9,7 +9,7 @@ test("AI fallback hands unverified questions to a human when no key is configure
     const result = await handleAI("Can I book tonight?", "+966500000000");
     assert.equal(result.handoff, true);
     assert.equal(result.reason, "ai_unavailable");
-    assert.match(result.reply, /check/i);
+    assert.match(result.reply, /أتأكد|check/i);
   } finally {
     if (previousKey !== undefined) process.env.OPENAI_API_KEY = previousKey;
   }
