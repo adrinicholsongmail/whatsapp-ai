@@ -17,6 +17,16 @@ function isArabic(text = "") {
 }
 
 /**
+ * Payment methods have not been confirmed in Revive's approved business facts.
+ * Route these questions to a coordinator instead of asking the language model
+ * to guess whether a provider such as Tabby or Tamara is accepted.
+ */
+export function isUnverifiedPaymentMethodQuestion(text = "") {
+  const message = String(text || "").trim().toLowerCase();
+  return /\b(tabby|tabi|tamara|mada|apple\s*pay|stc\s*pay|visa|mastercard|cash|bank transfer|installments?|pay later|payment methods?|payment options?)\b|(?:تابي|تابّي|تمارا|مدى|ابل\s*باي|أبل\s*باي|آبل\s*باي|اس تي سي باي|كاش|نقد|تقسيط|أقساط|طرق الدفع|وسيلة الدفع)/i.test(message);
+}
+
+/**
  * Detect an unmatched customer question after deterministic booking and FAQ
  * rules have had first chance to answer it. Basic booking requests continue
  * through the booking flow instead of being escalated.
