@@ -13,7 +13,8 @@ import {
   loadUserStateFromDatabase,
   saveConversationState,
   getDailyTherapistCapacity,
-  getAllActiveBookings
+  getAllActiveBookings,
+  updateCustomerProfile
 } from "./database.js";
 import { findLearnedAnswer, saveLearningCase } from "./LearningEngine.js";
 import { sendFirstTimePromo } from "./NotificationEngine.js";
@@ -93,8 +94,8 @@ async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount 
 
 const replyContext = new AsyncLocalStorage();
 
-async function safeSaveMessage(phone, role, message) {
-  await saveMessageToDatabase(phone, role, message);
+async function safeSaveMessage(phone, role, message, metadata = {}) {
+  await saveMessageToDatabase(phone, role, message, metadata);
 }
 
 async function safeSaveBooking(phone, booking) {
@@ -465,10 +466,13 @@ Reply YES to confirm cancellation, or NO to keep the booking.`
 }
 
 async function processIncomingMessage(from, msg, user) {
-  const rawText = (msg.Body || "").trim().toLowerCase();
-  const text = normalizeArabicNumbers(rawText);
+  const rawText = (msg.Body || "").trim();
+  const text = normalizeArabicNumbers(rawText.toLowerCase());
 
-  await safeSaveMessage(from, "customer", rawText);
+  await safeSaveMessage(from, "customer", rawText, {
+    providerMessageId: msg.ProviderMessageId || msg.MessageSid || null,
+    referral: msg.Referral || {}
+  });
 
   let current = user.current;
   let justStarted = false;
@@ -1114,12 +1118,15 @@ To make another booking, reply: NEW BOOKING.`
 }
 
 export async function handleIncomingMessage(from, msg) {
-  if (await handleStaffCommand(from, msg.Body || "")) return;
+  if (await handleStaffCommand(from, msg.Body || "", {
+    sourceMessageId: msg.ProviderMessageId || msg.MessageSid || null
+  })) return;
   const user = await loadUserStateFromDatabase(from);
   const profileName = String(msg.ProfileName || "").trim().slice(0, 80);
   if (profileName) user.current.customerProfileName = profileName;
   const language = detectLanguage(msg.Body || "", user.current.language || "ar");
   user.current.language = language;
+  await updateCustomerProfile(from, profileName, language);
   return replyContext.run({ language }, async () => {
     try {
       await processIncomingMessage(from, msg, user);
