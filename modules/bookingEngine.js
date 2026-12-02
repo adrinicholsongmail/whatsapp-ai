@@ -43,7 +43,7 @@ import {
   normalizeMassageType
 } from "./BookingPolicy.js";
 import { planBusinessKnowledgeReply } from "./ConversationPlanner.js";
-import { handleAI, isUnansweredBusinessQuestion } from "./ai.js";
+import { handleAI, isUnansweredBusinessQuestion, isUnverifiedPaymentMethodQuestion } from "./ai.js";
 import { detectLanguage, localizeReply } from "./localization.js";
 import { formatDateArabic } from "./DateParser.js";
 import {
@@ -938,6 +938,33 @@ To make another booking, reply: NEW BOOKING.`
       await reply(from, getClarifiedQuestion(getPainAssessmentQuestion()));
       return;
     }
+  }
+
+  if (isUnverifiedPaymentMethodQuestion(text)) {
+    await setMode(from, user, "human");
+    const learningCase = await saveLearningCase({
+      phone: from,
+      customerMessage: rawText || text,
+      handoffReason: "payment_method_unverified",
+      extractedBookingInfo: getBookingSnapshot(current),
+      category: "payment"
+    });
+    current.humanHandoffCaseId = learningCase?.id || null;
+    const notified = await sendHandoffAlert({
+      customerPhone: from,
+      customerName: current.customerProfileName,
+      lastMessage: rawText || text,
+      reason: "payment_method_unverified",
+      category: "payment method"
+    });
+    await reply(from, arabicMessage
+      ? notified
+        ? "ما عندي تأكيد عن طرق الدفع المتاحة. نبهت المنسقة تتأكد لك وترد هنا."
+        : "ما عندي تأكيد عن طرق الدفع المتاحة. سجلت سؤالك للمنسقة تتأكد لك."
+      : notified
+        ? "I can’t confirm which payment methods we accept. I’ve alerted our coordinator to check and reply here."
+        : "I can’t confirm which payment methods we accept. I’ve saved your question for the coordinator to check.");
+    return;
   }
 
   const plannedBusinessReply = planBusinessKnowledgeReply({
