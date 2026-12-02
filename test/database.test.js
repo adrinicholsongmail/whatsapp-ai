@@ -5,13 +5,18 @@ import {
   saveConversationState,
   getAllActiveBookings,
   saveBookingToDatabase,
+  saveMessageToDatabase,
   updateBookingDateTimeInDatabase,
   setDatabaseClientForTests
 } from "../modules/database.js";
 import { handleIncomingMessage } from "../modules/bookingEngine.js";
 
 function createFakeSupabase(rpcError = null) {
-  const tables = { customers: [], bookings: [], messages: [], ai_learning_cases: [] };
+  const tables = {
+    customers: [], bookings: [], messages: [], ai_learning_cases: [],
+    contact_sessions: [], booking_therapists: [], booking_payments: [],
+    marketing_campaigns: [], therapists: []
+  };
   const rpcCalls = [];
 
   class Query {
@@ -25,6 +30,7 @@ function createFakeSupabase(rpcError = null) {
     select() { this.returning = true; return this; }
     insert(rows) { this.action = "insert"; this.payload = rows; return this; }
     update(values) { this.action = "update"; this.payload = values; return this; }
+    delete() { this.action = "delete"; return this; }
     eq(field, value) { this.filters.push([field, value]); return this; }
     in(field, values) { this.filters.push([field, values, "in"]); return this; }
     order() { return this; }
@@ -46,6 +52,11 @@ function createFakeSupabase(rpcError = null) {
         records.forEach((row) => Object.assign(row, this.payload));
         return { data: single ? records[0] : records, error: null };
       }
+      if (this.action === "delete") {
+        const removed = records.filter(matches);
+        tables[this.table] = records.filter((row) => !matches(row));
+        return { data: removed, error: null };
+      }
       const selected = records.filter(matches);
       return { data: single ? selected[0] || null : selected, error: null };
     }
@@ -58,6 +69,37 @@ function createFakeSupabase(rpcError = null) {
       from: (table) => new Query(table),
       async rpc(name, args) {
         rpcCalls.push({ name, args });
+        if (name === "record_inbound_whatsapp_message") {
+          const duplicate = args.p_provider_message_id && tables.messages.find((row) => row.provider_message_id === args.p_provider_message_id);
+          if (duplicate) return { data: duplicate.contact_session_id, error: null };
+          let customer = tables.customers.find((row) => row.phone === args.p_phone);
+          if (!customer) {
+            customer = { id: `customer-${tables.customers.length + 1}`, phone: args.p_phone };
+            tables.customers.push(customer);
+          }
+          let session = tables.contact_sessions.find((row) => row.phone === args.p_phone);
+          if (!session) {
+            session = {
+              id: `session-${tables.contact_sessions.length + 1}`,
+              phone: args.p_phone,
+              customer_id: customer.id,
+              inbound_message_count: 0,
+              source_id: args.p_referral?.source_id || null
+            };
+            tables.contact_sessions.push(session);
+          }
+          session.inbound_message_count += 1;
+          tables.messages.push({
+            id: `message-${tables.messages.length + 1}`,
+            customer_id: customer.id,
+            phone: args.p_phone,
+            role: "customer",
+            message: args.p_message,
+            provider_message_id: args.p_provider_message_id,
+            contact_session_id: session.id
+          });
+          return { data: session.id, error: null };
+        }
         return { data: { id: "booking-from-rpc" }, error: rpcError };
       }
     }
@@ -268,5 +310,25 @@ test("allowlisted staff can reply through the business sender and return the sav
     else process.env.USE_TWILIO = oldUseTwilio;
     if (oldNodeEnv === undefined) delete process.env.NODE_ENV;
     else process.env.NODE_ENV = oldNodeEnv;
+  }
+});
+
+
+test("inbound messages retain provider ID and ad referral in a contact-session RPC", async () => {
+  const { tables, client, rpcCalls } = createFakeSupabase();
+  setDatabaseClientForTests(client);
+  try {
+    await saveMessageToDatabase("whatsapp:+966500000012", "customer", "Hello Revive", {
+      providerMessageId: "wamid.test.123",
+      referral: { source_type: "ad", source_id: "meta-ad-1", headline: "Evening massage" }
+    });
+    const call = rpcCalls.find((entry) => entry.name === "record_inbound_whatsapp_message");
+    assert.equal(call.args.p_provider_message_id, "wamid.test.123");
+    assert.equal(call.args.p_referral.source_id, "meta-ad-1");
+    assert.equal(tables.messages[0].message, "Hello Revive");
+    assert.equal(tables.contact_sessions[0].source_id, "meta-ad-1");
+    assert.equal(tables.contact_sessions[0].inbound_message_count, 1);
+  } finally {
+    setDatabaseClientForTests(null);
   }
 });
