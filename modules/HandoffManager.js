@@ -3,7 +3,12 @@ import {
   loadUserStateFromDatabase,
   saveMessageToDatabase,
   saveConversationState,
-  updateCustomerConversationMode
+  updateCustomerConversationMode,
+  assignTherapistsToBooking,
+  recordBookingPayment,
+  markBookingCompleted,
+  saveMarketingCampaign,
+  getAnalyticsReport
 } from "./database.js";
 import { recordHumanResponse } from "./LearningEngine.js";
 
@@ -24,9 +29,18 @@ export function parseStaffCommand(body = "") {
   const text = String(body).trim();
   const reply = text.match(/^!reply\s+(\+\d{8,15})\s*\|\s*([\s\S]{1,1500})$/i);
   if (reply) return { type: "reply", customer: `whatsapp:${reply[1]}`, message: reply[2].trim() };
-
   const resume = text.match(/^!return\s+(\+\d{8,15})$/i);
   if (resume) return { type: "return", customer: `whatsapp:${resume[1]}` };
+  const assign = text.match(/^!assign\s+([0-9a-f-]{36})\s*\|\s*([\s\S]{1,160})$/i);
+  if (assign) return { type: "assign", bookingId: assign[1], names: assign[2].split(",").map((x) => x.trim()).filter(Boolean) };
+  const paid = text.match(/^!paid\s+([0-9a-f-]{36})\s*\|\s*(\d+(?:\.\d{1,2})?)\s*\|\s*([^|]{1,40})$/i);
+  if (paid) return { type: "paid", bookingId: paid[1], amount: Number(paid[2]), method: paid[3].trim() };
+  const complete = text.match(/^!done\s+([0-9a-f-]{36})$/i);
+  if (complete) return { type: "complete", bookingId: complete[1] };
+  const report = text.match(/^!report\s+(today|week|month)$/i);
+  if (report) return { type: "report", period: report[1].toLowerCase() };
+  const campaign = text.match(/^!campaign\s+([^|]{2,100})\s*\|\s*([^|]{2,120})\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d+(?:\.\d{1,2})?)$/i);
+  if (campaign) return { type: "campaign", sourceId: campaign[1].trim(), name: campaign[2].trim(), startDate: campaign[3], endDate: campaign[4], spend: Number(campaign[5]) };
   return null;
 }
 
@@ -67,7 +81,46 @@ export async function sendHandoffAlert({ customerPhone, customerName, lastMessag
   return failed.length === 0;
 }
 
-export async function handleStaffCommand(from, body) {
+function riyadhDate(value = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit"
+  }).formatToParts(value);
+  const fields = Object.fromEntries(parts.map(({ type, value: part }) => [type, part]));
+  return `${fields.year}-${fields.month}-${fields.day}`;
+}
+
+async function buildStaffReport(period) {
+  const end = riyadhDate();
+  let start = end;
+  if (period === "month") start = `${end.slice(0, 7)}-01`;
+  if (period === "week") {
+    const date = new Date(`${end}T12:00:00Z`);
+    date.setUTCDate(date.getUTCDate() - 6);
+    start = date.toISOString().slice(0, 10);
+  }
+  const data = await getAnalyticsReport(start, end);
+  const sum = (rows, key) => rows.reduce((total, row) => total + Number(row[key] || 0), 0);
+  const contacts = sum(data.funnel, "contact_sessions");
+  const conversions = sum(data.funnel, "converted_sessions");
+  const bookings = sum(data.funnel, "bookings_created");
+  const quoted = sum(data.funnel, "quoted_sar");
+  const serviceTotals = new Map();
+  for (const row of data.services) serviceTotals.set(row.service, (serviceTotals.get(row.service) || 0) + Number(row.bookings || 0));
+  const topServices = [...serviceTotals].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const therapistTotals = new Map();
+  for (const row of data.therapists) therapistTotals.set(row.therapist, (therapistTotals.get(row.therapist) || 0) + Number(row.bookings || 0));
+  const topTherapists = [...therapistTotals].sort((a, b) => b[1] - a[1]).slice(0, 4);
+  const conversion = contacts ? (100 * conversions / contacts).toFixed(1) : "0.0";
+  return `📊 Revive ${period} report (${start} to ${end})
+Contacts: ${contacts}
+Bookings: ${bookings}
+Contact-to-booking: ${conversion}%
+Quoted value: ${quoted.toFixed(2)} SAR
+Top services: ${topServices.map(([name, count]) => `${name} (${count})`).join(", ") || "No data"}
+Therapist bookings: ${topTherapists.map(([name, count]) => `${name} (${count})`).join(", ") || "No assignments yet"}`;
+}
+
+export async function handleStaffCommand(from, body, metadata = {}) {
   if (isStaffWindowPing(body)) {
     if (!isAuthorizedStaff(from)) return false;
     console.info("Authorized staff opened or renewed the WhatsApp alert window.");
@@ -85,6 +138,47 @@ export async function handleStaffCommand(from, body) {
 
   if (!isAuthorizedStaff(from)) {
     console.warn("Rejected an unauthorized staff command.");
+    return true;
+  }
+
+  const staffPhone = cleanPhone(from);
+  try {
+    if (command.type === "assign") {
+      const names = await assignTherapistsToBooking(command.bookingId, command.names, staffPhone);
+      await sendMessage(from, `Assigned booking to: ${names.join(", ")}.`);
+      return true;
+    }
+    if (command.type === "paid") {
+      const result = await recordBookingPayment({
+        bookingId: command.bookingId, amount: command.amount, method: command.method,
+        staffPhone, sourceMessageId: metadata.sourceMessageId || null
+      });
+      await sendMessage(from, result?.duplicate ? "Payment already recorded for this message." : "Verified payment recorded.");
+      return true;
+    }
+    if (command.type === "complete") {
+      await markBookingCompleted(command.bookingId);
+      await sendMessage(from, "Booking marked completed.");
+      return true;
+    }
+    if (command.type === "campaign") {
+      await saveMarketingCampaign({
+        sourceId: command.sourceId, name: command.name, startDate: command.startDate,
+        endDate: command.endDate, spendSar: command.spend
+      });
+      await sendMessage(from, "Campaign saved. Incoming WhatsApp ad referrals with this source ID will be attributed to it.");
+      return true;
+    }
+    if (command.type === "report") {
+      await sendMessage(from, await buildStaffReport(command.period));
+      return true;
+    }
+  } catch (error) {
+    console.error("Staff analytics command failed.", error?.code || "unknown");
+    const message = error?.code === "BOOKING_NOT_FOUND" ? "Booking ID not found."
+      : error?.code === "THERAPIST_NOT_FOUND" ? "Therapist name must match an active roster name."
+      : "Command could not be completed. Check the booking ID and format.";
+    await sendMessage(from, message);
     return true;
   }
 
