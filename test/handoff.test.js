@@ -19,6 +19,18 @@ test("staff commands require an explicit phone number and command shape", () => 
       customer: "whatsapp:+966500000010"
     });
     assert.equal(parseStaffCommand("!return all"), null);
+    assert.deepEqual(parseStaffCommand("!assign 12345678-1234-1234-1234-123456789012 | Daisy, James"), {
+      type: "assign", bookingId: "12345678-1234-1234-1234-123456789012", names: ["Daisy", "James"]
+    });
+    assert.deepEqual(parseStaffCommand("!paid 12345678-1234-1234-1234-123456789012 | 150 | cash"), {
+      type: "paid", bookingId: "12345678-1234-1234-1234-123456789012", amount: 150, method: "cash"
+    });
+    assert.deepEqual(parseStaffCommand("!report month"), { type: "report", period: "month" });
+    assert.deepEqual(parseStaffCommand("!bookings today"), { type: "bookings_today" });
+    assert.deepEqual(parseStaffCommand("!campaign meta-123 | December | 2026-12-01 | 2026-12-31 | 500"), {
+      type: "campaign", sourceId: "meta-123", name: "December",
+      startDate: "2026-12-01", endDate: "2026-12-31", spend: 500
+    });
   } finally {
     if (oldStaff === undefined) delete process.env.HANDOFF_STAFF_WHATSAPP;
     else process.env.HANDOFF_STAFF_WHATSAPP = oldStaff;
