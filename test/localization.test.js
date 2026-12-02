@@ -48,10 +48,10 @@ test("all fixed booking prompts render in English for an English conversation", 
 test("English FAQ answers and their follow-up booking questions contain no Arabic", () => {
   const cases = [
     ["Where are you located?", "We currently offer home massage in Jubail only"],
-    ["What is your cancellation policy?", "What day would you like?"],
     ["Which massage is best?", "It depends on your goal"],
-    ["What payment methods do you accept?", "Payment methods depend"],
-    ["Do you offer professional services only?", "We offer professional massage only"]
+    ["Can I get a discount?", "Our prices reflect the home service"],
+    ["Can I pay cash?", "Payment methods depend"],
+    ["Can I book two people?", "Yes, we can book for more than one person"]
   ];
   for (const [text, expected] of cases) {
     const result = planBusinessKnowledgeReply({
