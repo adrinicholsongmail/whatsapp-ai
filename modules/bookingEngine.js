@@ -634,13 +634,9 @@ async function processIncomingMessage(from, msg, user) {
       reason: "payment_method_unverified",
       category: "payment method"
     });
-    await reply(from, arabicMessage
-      ? notified
-        ? "ما عندي تأكيد عن طرق الدفع المتاحة. نبهت المنسقة تتأكد لك وترد هنا."
-        : "ما عندي تأكيد عن طرق الدفع المتاحة. سجلت سؤالك للمنسقة تتأكد لك."
-      : notified
-        ? "I can’t confirm which payment methods we accept. I’ve alerted our coordinator to check and reply here."
-        : "I can’t confirm which payment methods we accept. I’ve saved your question for the coordinator to check.");
+    if (!notified) {
+      console.error("Payment-method handoff alert could not be delivered.");
+    }
     return;
   }
 
