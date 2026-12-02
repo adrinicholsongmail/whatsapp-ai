@@ -178,7 +178,8 @@ export async function assignTherapistsToBooking(bookingId, therapistNames, staff
   const db = requireDatabase();
   const requested = [...new Set(therapistNames.map((name) => String(name).trim()).filter(Boolean))];
   if (!bookingId || !requested.length) throw new Error("Booking and therapist names are required.");
-  const { data: roster, error: rosterError } = await db.from("therapists").select("id,name").eq("active", true);
+  const { data: roster, error: rosterError } = await db.from("therapists")
+    .select("id,name,gender,weekly_day_off").eq("active", true);
   if (rosterError) throw rosterError;
   const assigned = requested.map((name) => roster.find((row) => row.name.toLowerCase() === name.toLowerCase()));
   if (assigned.some((row) => !row)) {
@@ -186,11 +187,24 @@ export async function assignTherapistsToBooking(bookingId, therapistNames, staff
     error.code = "THERAPIST_NOT_FOUND";
     throw error;
   }
-  const { data: booking, error: bookingError } = await db.from("bookings").select("id").eq("id", bookingId).maybeSingle();
+  const { data: booking, error: bookingError } = await db.from("bookings")
+    .select("id,therapist_gender,booking_date,people_count").eq("id", bookingId).maybeSingle();
   if (bookingError) throw bookingError;
   if (!booking) {
     const error = new Error("Booking was not found.");
     error.code = "BOOKING_NOT_FOUND";
+    throw error;
+  }
+  if (assigned.length > Number(booking.people_count || 1)) {
+    const error = new Error("There cannot be more therapist assignments than booked people.");
+    error.code = "ASSIGNMENT_COUNT_MISMATCH";
+    throw error;
+  }
+  const appointmentDay = booking.booking_date ? new Date(`${booking.booking_date}T12:00:00Z`).getUTCDay() : null;
+  if (assigned.some((row) => row.gender !== booking.therapist_gender ||
+      (row.weekly_day_off !== null && row.weekly_day_off === appointmentDay))) {
+    const error = new Error("Therapist gender or day off does not match this appointment.");
+    error.code = "THERAPIST_UNAVAILABLE";
     throw error;
   }
   const { error: deleteError } = await db.from("booking_therapists").delete().eq("booking_id", bookingId);
@@ -317,6 +331,7 @@ export async function saveBookingToDatabase(phone, booking) {
       .select("id")
       .eq("phone", phone)
       .order("last_message_at", { ascending: false })
+      .limit(1)
       .maybeSingle();
     if (sessionError) throw sessionError;
     const { error: analyticsError } = await db
