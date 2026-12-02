@@ -32,7 +32,7 @@ export function isUnansweredBusinessQuestion(text = "") {
   if (!asksQuestion) return false;
 
   const simpleBookingRequest =
-    /\b(i want to book|i'd like to book|can i book|could i book|book me|make (?:me )?a booking|reserve (?:a )?slot|schedule (?:a )?session)\b/i.test(message) ||
+    /\b(i want to book|i'd like to book|can i book|could i book|book me|make (?:me )?a booking|reserve (?:a )?slot|schedule (?:a )?session)\b|\b(book|reserve|schedule)\b.{0,35}\b(massage|session|appointment|slot|tonight|today|tomorrow|for)\b/i.test(message) ||
     /(?:ابي احجز|أبي أحجز|ابغى احجز|(?:أبغى أحجز|أبغى موعد)|احجز لي|احجزلي|حجز موعد|(?:أبغى أحجز|أبغى موعد)|ابغى موعد)/i.test(message);
 
   return !simpleBookingRequest;
