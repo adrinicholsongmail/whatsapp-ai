@@ -1,5 +1,6 @@
 // modules/BookingEngine.js
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { sendMessage } from "./twilioClient.js";
 import { sendHandoffAlert, handleStaffCommand } from "./HandoffManager.js";
 import {
@@ -43,6 +44,7 @@ import {
 } from "./BookingPolicy.js";
 import { planBusinessKnowledgeReply } from "./ConversationPlanner.js";
 import { handleAI, isUnansweredBusinessQuestion } from "./ai.js";
+import { detectLanguage, localizeReply } from "./localization.js";
 import { formatDateArabic } from "./DateParser.js";
 import {
   extractBookingInfo,
@@ -89,6 +91,8 @@ async function databaseAvailableSlots(bookingDate, therapistGender, peopleCount 
 }
 
 
+const replyContext = new AsyncLocalStorage();
+
 async function safeSaveMessage(phone, role, message) {
   await saveMessageToDatabase(phone, role, message);
 }
@@ -98,8 +102,10 @@ async function safeSaveBooking(phone, booking) {
 }
 
 async function reply(to, body) {
-  await sendMessage(to, body);
-  await safeSaveMessage(to, "assistant", body);
+  const language = replyContext.getStore()?.language || "ar";
+  const localized = localizeReply(body, language);
+  await sendMessage(to, localized);
+  await safeSaveMessage(to, "assistant", localized);
 }
 
 async function setMode(phone, user, mode) {
@@ -144,11 +150,44 @@ function getNextBookingPrompt(current) {
     : "\n\nإذا التفاصيل صحيحة، أقدر أرسل لك تأكيد الحجز.";
 }
 
-function buildConfirmationMessage(current) {
-  const addOnsText = current.addOns?.length
-    ? current.addOns.join("، ")
-    : "لا يوجد";
+function formatDateForLanguage(date, language) {
+  if (language !== "en") return formatDateArabic(date);
+  const value = new Date(String(date) + "T12:00:00Z");
+  if (Number.isNaN(value.getTime())) return String(date || "");
+  return new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric" }).format(value);
+}
 
+function englishMassageType(type = "") {
+  return ({
+    "استرخاء": "Relaxation", "علاجي": "Therapeutic", "رياضي": "Sports", "لمفاوي": "Lymphatic",
+    "ضغط عميق": "Deep tissue", "أحجار ساخنة": "Hot stone", "حجامة": "Cupping"
+  })[type] || type;
+}
+
+function buildConfirmationMessage(current) {
+  const language = current.language || "ar";
+  const addOnsText = current.addOns?.length
+    ? current.addOns.map(englishMassageType).join(language === "en" ? ", " : "، ")
+    : language === "en" ? "None" : "لا يوجد";
+  if (language === "en") {
+    return `Booking details 👇
+
+💆 ${englishMassageType(current.type)}
+📝 Notes: ${current.assessmentAnswer || "None"}
+⏱ ${current.duration} minutes
+👥 People: ${current.peopleCount || 1}
+👤 Customer: ${current.customerGender === "male" ? "Man" : "Woman"}
+🧑‍⚕️ Therapist: ${current.therapistGender === "male" ? "Male therapist" : "Female therapist"}
+🎁 Booking type: ${current.bookingFor === "نفس العميل" ? "Same customer" : current.bookingFor === "شخص آخر / هدية" ? "Gift booking for someone else" : current.bookingFor || "Same customer"}
+➕ Add-ons: ${addOnsText}
+📅 ${formatDateForLanguage(current.bookingDate, language)}
+🕐 ${current.time}
+📍 ${current.location}
+🏠 ${current.addressDetails}
+💰 Total: ${calculateFinalAmount(current)} SAR
+
+Reply YES to confirm, or NO to make a change.`;
+  }
   return `تأكيد الحجز 👇
 
 💆 ${current.type}
@@ -177,7 +216,16 @@ function getDurationFromText(text) {
   return [60, 75, 90, 120].includes(duration) ? duration : null;
 }
 
-function getBookingUpdateSummary(booking) {
+function getBookingUpdateSummary(booking, language = "ar") {
+  if (language === "en") return `Booking updated ✅
+
+💆 ${englishMassageType(booking.type)}
+⏱ ${booking.duration} minutes
+📅 ${formatDateForLanguage(booking.bookingDate, language)}
+🕐 ${booking.time}
+📍 ${booking.location}
+🏠 ${booking.addressDetails}
+💰 Total: ${booking.amountPaid} SAR`;
   return `تم التعديل ✅
 
 💆 ${booking.type}
@@ -238,7 +286,7 @@ async function handleExistingBookingNaturalRequest({
     });
 
     current.changingExistingField = null;
-    await reply(from, getBookingUpdateSummary(activeBooking));
+    await reply(from, getBookingUpdateSummary(activeBooking, current.language || "ar"));
     return true;
   }
 
@@ -264,7 +312,7 @@ async function handleExistingBookingNaturalRequest({
     });
 
     current.changingExistingField = null;
-    await reply(from, getBookingUpdateSummary(activeBooking));
+    await reply(from, getBookingUpdateSummary(activeBooking, current.language || "ar"));
     return true;
   }
 
@@ -313,7 +361,7 @@ async function handleExistingBookingNaturalRequest({
     current.addressType = null;
     current.addressDetails = null;
 
-    await reply(from, getBookingUpdateSummary(activeBooking));
+    await reply(from, getBookingUpdateSummary(activeBooking, current.language || "ar"));
     return true;
   }
 
@@ -368,7 +416,7 @@ async function handleExistingBookingNaturalRequest({
         amount_paid: amount
       });
 
-      await reply(from, getBookingUpdateSummary(activeBooking));
+      await reply(from, getBookingUpdateSummary(activeBooking, current.language || "ar"));
       return true;
     }
 
@@ -394,7 +442,7 @@ async function handleExistingBookingNaturalRequest({
         amount_paid: amount
       });
 
-      await reply(from, getBookingUpdateSummary(activeBooking));
+      await reply(from, getBookingUpdateSummary(activeBooking, current.language || "ar"));
       return true;
     }
 
@@ -1009,9 +1057,13 @@ export async function handleIncomingMessage(from, msg) {
   const user = await loadUserStateFromDatabase(from);
   const profileName = String(msg.ProfileName || "").trim().slice(0, 80);
   if (profileName) user.current.customerProfileName = profileName;
-  try {
-    await processIncomingMessage(from, msg, user);
-  } finally {
-    await saveConversationState(from, user);
-  }
+  const language = detectLanguage(msg.Body || "", user.current.language || "ar");
+  user.current.language = language;
+  return replyContext.run({ language }, async () => {
+    try {
+      await processIncomingMessage(from, msg, user);
+    } finally {
+      await saveConversationState(from, user);
+    }
+  });
 }
