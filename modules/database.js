@@ -202,6 +202,47 @@ export async function assignTherapistsToBooking(bookingId, therapistNames, staff
   return assigned.map((row) => row.name);
 }
 
+export async function markBookingCompleted(bookingId) {
+  const db = requireDatabase();
+  const { error } = await db.from("bookings").update({
+    status: "completed",
+    updated_at: new Date().toISOString()
+  }).eq("id", bookingId);
+  if (error) throw error;
+}
+
+export async function saveMarketingCampaign({ sourceId, name, startDate, endDate, spendSar, notes }) {
+  const db = requireDatabase();
+  const values = {
+    external_source_id: sourceId,
+    platform: "meta",
+    name: String(name || "").trim().slice(0, 120),
+    start_date: startDate || null,
+    end_date: endDate || null,
+    spend_sar: Number(spendSar),
+    notes: notes || null
+  };
+  if (!values.external_source_id || !values.name || !Number.isFinite(values.spend_sar) || values.spend_sar < 0) {
+    throw new Error("Campaign source ID, name, and valid spend are required.");
+  }
+  const { data, error } = await db.from("marketing_campaigns")
+    .upsert(values, { onConflict: "external_source_id" }).select().single();
+  if (error) throw error;
+  return data;
+}
+
+export async function getAnalyticsReport(startDate, endDate) {
+  const db = requireDatabase();
+  const [funnelResult, serviceResult, therapistResult] = await Promise.all([
+    db.from("analytics_daily_funnel").select("*").gte("report_date", startDate).lte("report_date", endDate).order("report_date"),
+    db.from("analytics_service_sales").select("*").gte("report_date", startDate).lte("report_date", endDate).order("report_date"),
+    db.from("analytics_therapist_sales").select("*").gte("report_date", startDate).lte("report_date", endDate).order("report_date")
+  ]);
+  const failure = funnelResult.error || serviceResult.error || therapistResult.error;
+  if (failure) throw failure;
+  return { funnel: funnelResult.data || [], services: serviceResult.data || [], therapists: therapistResult.data || [] };
+}
+
 export async function recordBookingPayment({ bookingId, amount, method, staffPhone, sourceMessageId }) {
   const db = requireDatabase();
   const parsedAmount = Number(amount);
