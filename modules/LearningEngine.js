@@ -40,10 +40,10 @@ export function selectLearnedAnswer(question, cases = [], category = null, now =
     byAnswer.get(answerKey).customers.add(String(item.phone));
   }
 
-  const consensus = [...byAnswer.values()]
-    .filter((item) => item.customers.size >= MIN_INDEPENDENT_CUSTOMERS)
-    .sort((a, b) => b.customers.size - a.customers.size);
-  return consensus[0]?.answer || null;
+  // If staff gave conflicting answers, keep the case with a human instead of guessing.
+  if (byAnswer.size !== 1) return null;
+  const [consensus] = byAnswer.values();
+  return consensus.customers.size >= MIN_INDEPENDENT_CUSTOMERS ? consensus.answer : null;
 }
 
 export async function findLearnedAnswer(question, { category = null, now = Date.now() } = {}) {
