@@ -39,7 +39,8 @@ export function formatHandoffAlert({ customerPhone, customerName, lastMessage, r
   const label = String(customerName || "").trim().slice(0, 80);
   const message = String(lastMessage || "").replace(/\s+/g, " ").trim().slice(0, 120);
   return [
-    `Revive WhatsApp needs attention: ${label ? `${label} (${customer})` : customer}`,
+    "🚨 AI NEEDS HELP — HUMAN REPLY REQUIRED",
+    `Customer: ${label ? `${label} (${customer})` : customer}`,
     `Reason: ${category || reason || "review"}`,
     message ? `Customer message: "${message}"` : "",
     `Reply: !reply ${customer} | your message`,
