@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isAuthorizedStaff, parseStaffCommand, sendHandoffAlert, formatHandoffAlert } from "../modules/HandoffManager.js";
+import { isAuthorizedStaff, isStaffWindowPing, handleStaffCommand, parseStaffCommand, sendHandoffAlert, formatHandoffAlert } from "../modules/HandoffManager.js";
+import { setWaiaFetchForTests } from "../modules/waiaConnectClient.js";
 
 test("staff commands require an explicit phone number and command shape", () => {
   const oldStaff = process.env.HANDOFF_STAFF_WHATSAPP;
@@ -24,30 +25,65 @@ test("staff commands require an explicit phone number and command shape", () => 
   }
 });
 
-test("handoff alert uses the configured SMS recipient and sender without real delivery in test mode", async () => {
-  const oldRecipient = process.env.HANDOFF_NOTIFICATION_TO;
-  const oldSender = process.env.TWILIO_SMS_FROM;
-  const oldUseTwilio = process.env.USE_TWILIO;
-  const oldNodeEnv = process.env.NODE_ENV;
-  process.env.HANDOFF_NOTIFICATION_TO = "+966500000001";
-  process.env.TWILIO_SMS_FROM = "+15551234567";
-  process.env.USE_TWILIO = "false";
-  process.env.NODE_ENV = "test";
+test("authorized READY opens the staff alert window without customer processing or a reply", async () => {
+  const oldStaff = process.env.HANDOFF_STAFF_WHATSAPP;
+  process.env.HANDOFF_STAFF_WHATSAPP = "+966590807202";
+  try {
+    assert.equal(isStaffWindowPing("  READY "), true);
+    assert.equal(await handleStaffCommand("whatsapp:+966590807202", "READY"), true);
+    assert.equal(await handleStaffCommand("whatsapp:+966500000001", "READY"), false);
+    assert.equal(await handleStaffCommand("whatsapp:+966590807202", "Good morning"), true);
+  } finally {
+    if (oldStaff === undefined) delete process.env.HANDOFF_STAFF_WHATSAPP;
+    else process.env.HANDOFF_STAFF_WHATSAPP = oldStaff;
+  }
+});
+
+test("handoff alert sends to the configured staff WhatsApp through WAIA", async () => {
+  const previous = {
+    recipient: process.env.HANDOFF_NOTIFICATION_TO,
+    provider: process.env.WHATSAPP_PROVIDER,
+    key: process.env.WAIA_CONNECT_API_KEY,
+    connection: process.env.WAIA_CONNECT_CONNECTION_ID,
+    baseUrl: process.env.WAIA_CONNECT_API_BASE_URL
+  };
+  process.env.HANDOFF_NOTIFICATION_TO = "+966590807202";
+  process.env.WHATSAPP_PROVIDER = "waia_connect";
+  process.env.WAIA_CONNECT_API_KEY = "wc_test_key";
+  process.env.WAIA_CONNECT_CONNECTION_ID = "conn_test";
+  process.env.WAIA_CONNECT_API_BASE_URL = "https://api.waiaconnect.com";
+  let request;
+  setWaiaFetchForTests(async (url, options) => {
+    request = { url, options };
+    return { ok: true, status: 202, json: async () => ({ id: "handoff_test" }) };
+  });
+
   try {
     assert.equal(await sendHandoffAlert({
       customerPhone: "whatsapp:+966500000010",
+      customerName: "Aisha",
+      lastMessage: "Please check my booking",
       reason: "customer_requested_human",
       category: "customer request"
     }), true);
+    assert.equal(request.url, "https://api.waiaconnect.com/v1/messages");
+    const payload = JSON.parse(request.options.body);
+    assert.equal(payload.connectionId, "conn_test");
+    assert.equal(payload.to, "966590807202");
+    assert.match(payload.text.body, /Aisha \(\+966500000010\)/);
+    assert.match(payload.text.body, /Customer message: "Please check my booking"/);
   } finally {
-    if (oldRecipient === undefined) delete process.env.HANDOFF_NOTIFICATION_TO;
-    else process.env.HANDOFF_NOTIFICATION_TO = oldRecipient;
-    if (oldSender === undefined) delete process.env.TWILIO_SMS_FROM;
-    else process.env.TWILIO_SMS_FROM = oldSender;
-    if (oldUseTwilio === undefined) delete process.env.USE_TWILIO;
-    else process.env.USE_TWILIO = oldUseTwilio;
-    if (oldNodeEnv === undefined) delete process.env.NODE_ENV;
-    else process.env.NODE_ENV = oldNodeEnv;
+    setWaiaFetchForTests(null);
+    for (const [name, value] of Object.entries({
+      HANDOFF_NOTIFICATION_TO: previous.recipient,
+      WHATSAPP_PROVIDER: previous.provider,
+      WAIA_CONNECT_API_KEY: previous.key,
+      WAIA_CONNECT_CONNECTION_ID: previous.connection,
+      WAIA_CONNECT_API_BASE_URL: previous.baseUrl
+    })) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   }
 });
 

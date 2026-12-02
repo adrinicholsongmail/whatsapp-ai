@@ -31,7 +31,6 @@ app.get("/ready", (_req, res) => {
     whatsappProvider,
     humanHandoff: Boolean(
       process.env.HANDOFF_NOTIFICATION_TO &&
-      process.env.TWILIO_SMS_FROM &&
       process.env.HANDOFF_STAFF_WHATSAPP
     )
   };

@@ -2,20 +2,21 @@
 
 ## Human handoff
 
-The assistant stores the conversation in Supabase and pauses AI replies when a case needs a person. Configure these Railway variables before relying on phone alerts:
+The assistant stores the conversation in Supabase and pauses AI replies when a case needs a person. Handoff alerts are sent through the configured WhatsApp provider (WAIA Connect in production). Configure these Railway variables:
 
-- `HANDOFF_NOTIFICATION_TO`: one or more coordinator mobile numbers in E.164 format, comma-separated. These receive SMS alerts.
-- `TWILIO_SMS_FROM`: an SMS-capable Twilio sender in E.164 format.
+- `HANDOFF_NOTIFICATION_TO`: one or more coordinator WhatsApp numbers in E.164 format, comma-separated. These receive WhatsApp alerts.
 - `HANDOFF_STAFF_WHATSAPP`: coordinator WhatsApp number(s) allowed to issue staff commands, comma-separated. Use the coordinator's separate personal/work number, not the Twilio API sender number.
 
-Staff commands are sent from an allowlisted WhatsApp number to the Twilio WhatsApp sender:
+Once each day, staff should send `READY` from an allowlisted WhatsApp number to the WAIA-connected business number. This opens the 24-hour WhatsApp service window for that staff recipient; the app ignores the ping and does not treat it as a customer inquiry. The window is per staff recipient and must be reopened before it expires.
 
-- `!reply +966XXXXXXXXX | Your message` sends a message to that customer using the Revive Twilio sender and keeps AI paused.
+Staff commands are sent from an allowlisted WhatsApp number to the WAIA-connected business number:
+
+- `!reply +966XXXXXXXXX | Your message` sends a message to that customer using the Revive business number and keeps AI paused.
 - `!return +966XXXXXXXXX` returns that saved conversation to AI. The current booking state is preserved.
 
-The customer-service window is limited by WhatsApp: free-form replies are available for 24 hours after the customer's last message. If a staff reply cannot be sent, the command chat reports that a template or a new customer message may be needed.
+The customer-service window is per recipient. A staff `READY` message opens the window only for alerts to that staff number; it does not open a window for customers. If an alert cannot be sent because the staff window expired, check WAIA delivery status and have staff send `READY` again.
 
-For Sandbox testing, the coordinator's command number must also join the Twilio Sandbox. A staff command from a number outside `HANDOFF_STAFF_WHATSAPP` is rejected.
+A staff command from a number outside `HANDOFF_STAFF_WHATSAPP` is rejected.
 
 ## WAIA Connect preparation
 
@@ -35,6 +36,6 @@ WAIA Connect device echoes save staff replies and pause AI for that customer, so
 
 ## Local checks
 
-Run `npm test` for the local automated tests. The mock transport verifies command routing without sending actual WhatsApp messages or SMS. A real handoff test also requires the Railway variables above and a Twilio Sandbox participant.
+Run `npm test` for the local automated tests. The mock transport verifies command routing without sending actual WhatsApp messages.
 
 Keep credentials in Railway variables or a local `.env` file. Never commit `.env` or Twilio/Supabase credentials.

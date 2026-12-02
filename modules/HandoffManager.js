@@ -1,4 +1,4 @@
-import { sendMessage, sendSmsMessage } from "./twilioClient.js";
+import { sendMessage } from "./twilioClient.js";
 import {
   loadUserStateFromDatabase,
   saveMessageToDatabase,
@@ -30,6 +30,10 @@ export function parseStaffCommand(body = "") {
   return null;
 }
 
+export function isStaffWindowPing(body = "") {
+  return /^ready$/i.test(String(body).trim());
+}
+
 export function formatHandoffAlert({ customerPhone, customerName, lastMessage, reason, category }) {
   const customer = cleanPhone(customerPhone);
   const label = String(customerName || "").trim().slice(0, 80);
@@ -49,22 +53,34 @@ export async function sendHandoffAlert({ customerPhone, customerName, lastMessag
     .map(cleanPhone)
     .filter(Boolean);
 
-  if (!recipients.length || !process.env.TWILIO_SMS_FROM) {
-    console.error("Handoff alert not sent: configure HANDOFF_NOTIFICATION_TO and TWILIO_SMS_FROM.");
+  if (!recipients.length) {
+    console.error("Handoff alert not sent: configure HANDOFF_NOTIFICATION_TO.");
     return false;
   }
 
   const body = formatHandoffAlert({ customerPhone, customerName, lastMessage, reason, category });
 
-  const results = await Promise.allSettled(recipients.map((to) => sendSmsMessage(to, body)));
+  const results = await Promise.allSettled(recipients.map((to) => sendMessage(`whatsapp:${to}`, body)));
   const failed = results.filter((result) => result.status === "rejected");
-  if (failed.length) console.error("One or more handoff SMS alerts failed.");
+  if (failed.length) console.error("One or more WhatsApp handoff alerts failed.");
   return failed.length === 0;
 }
 
 export async function handleStaffCommand(from, body) {
+  if (isStaffWindowPing(body)) {
+    if (!isAuthorizedStaff(from)) return false;
+    console.info("Authorized staff opened or renewed the WhatsApp alert window.");
+    return true;
+  }
+
   const command = parseStaffCommand(body);
-  if (!command) return false;
+  if (!command) {
+    if (isAuthorizedStaff(from)) {
+      console.info("Ignored a non-command message from an authorized staff number.");
+      return true;
+    }
+    return false;
+  }
 
   if (!isAuthorizedStaff(from)) {
     console.warn("Rejected an unauthorized staff command.");
