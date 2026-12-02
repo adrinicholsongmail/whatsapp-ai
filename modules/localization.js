@@ -115,9 +115,15 @@ export function localizeReply(body, language = "ar") {
     const options = trimmed.split("الأوقات المتاحة:")[1].trim().replace(/،/g, ", ");
     return "That time isn’t available right now.\nAvailable times: " + options + "\n\nWhat time works for you?";
   }
-  if (trimmed.startsWith("المعذرة، الوقت صار غير متاح.\\nالأوقات المتاحة:")) {
-    const options = trimmed.split("الأوقات المتاحة:")[1].trim().replace(/،/g, ", ");
-    return "Sorry, that time is no longer available.\\nAvailable times: " + options + "\\n\\nWhat time works for you?";
+  if (trimmed.startsWith("المعذرة، الوقت صار غير متاح.")) {
+    const options = trimmed.split("الأوقات المتاحة:")[1]
+      .split(/\r?\n|\\n/)[0]
+      .trim()
+      .replace(/،\s*/g, ", ");
+    return \`Sorry, that time is no longer available.
+Available times: \${options}
+
+What time works for you?\`;
   }
   if (trimmed.startsWith("الموعد انحجز للتو. الأوقات المتاحة الآن:")) {
     const options = trimmed.split("الأوقات المتاحة الآن:")[1].trim().replace(/،/g, ", ");
