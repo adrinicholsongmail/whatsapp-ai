@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { detectLanguage, localizeReply } from "../modules/localization.js";
 import { planBusinessKnowledgeReply } from "../modules/ConversationPlanner.js";
+import { isUnansweredBusinessQuestion } from "../modules/ai.js";
 import {
   getPainAssessmentQuestion,
   getServiceMenuMessage,
@@ -57,12 +58,22 @@ test("English FAQ answers and their follow-up booking questions contain no Arabi
     const result = planBusinessKnowledgeReply({
       text: text.toLowerCase(),
       current: { language: "en" },
-      getNextMissingQuestion: () => null
+      getNextMissingQuestion: () => getServiceMenuMessage()
     });
     assert.ok(result, "Expected an FAQ response for " + text);
     assert.match(result, new RegExp(expected, "i"));
     assert.equal(hasArabic(result), false, "English FAQ should contain no Arabic: " + result);
   }
+});
+
+test("unknown Tabby question is routed to automatic human review", () => {
+  const text = "do you accept tabby?";
+  assert.equal(isUnansweredBusinessQuestion(text), true);
+  assert.equal(planBusinessKnowledgeReply({
+    text,
+    current: { language: "en" },
+    getNextMissingQuestion: () => getServiceMenuMessage()
+  }), null);
 });
 
 test("English cupping add-on response is localized", () => {
