@@ -118,7 +118,9 @@ export async function handleStaffCommand(from, body) {
   delete customer.current.humanHandoffCaseId;
   await updateCustomerConversationMode(command.customer, "ai");
   await saveConversationState(command.customer, customer);
-  const resumedMessage = "I'm back to help, and the conversation is ready to continue from where we paused. Send your next message here.";
+  const resumedMessage = customer.current.language === "ar"
+    ? "رجعت أساعدك، ونقدر نكمل محادثتنا من حيث توقفنا. ارسل رسالتك هنا."
+    : "I’m back to help, and we can continue where we paused. Send your next message here.";
   await sendMessage(command.customer, resumedMessage);
   await saveMessageToDatabase(command.customer, "assistant", resumedMessage);
   await sendMessage(from, `AI resumed for ${cleanPhone(command.customer)}.`);
