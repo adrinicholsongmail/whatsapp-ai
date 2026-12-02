@@ -39,3 +39,25 @@ WAIA Connect device echoes save staff replies and pause AI for that customer, so
 Run `npm test` for the local automated tests. The mock transport verifies command routing without sending actual WhatsApp messages.
 
 Keep credentials in Railway variables or a local `.env` file. Never commit `.env` or Twilio/Supabase credentials.
+
+
+## Analytics and staff controls
+
+The system stores customer conversations and booking records in Supabase. Every inbound message opens or updates a 24-hour contact session, with WAIA Connect click-to-WhatsApp referral details saved when the provider supplies them. New booking records link to that session so contact-to-booking reports can be calculated.
+
+The booking flow's calculated total is a **quoted amount**, not proof of payment. Staff must record collections separately. Therapist assignment is also explicit; requested therapist gender does not count as an actual assignment.
+
+From an authorized staff WhatsApp number, send:
+
+- `!bookings today` — list today's bookings with their IDs.
+- `!assign <booking-id> | Daisy` — record the therapist who was actually assigned. Use comma-separated names for a shared booking.
+- `!paid <booking-id> | 150 | cash` — record money confirmed as collected. Use the actual amount and method.
+- `!done <booking-id>` — mark a service as completed.
+- `!report today`, `!report week`, or `!report month` — summarize contacts, bookings, conversion, quoted value, popular services, and assigned therapist bookings.
+- `!campaign <Meta source ID> | Campaign name | YYYY-MM-DD | YYYY-MM-DD | Spend SAR` — connect campaign name/spend to the source ID that WAIA sends in ad referral events.
+
+Reports use Saudi time for contact and booking-creation dates. Service and therapist sales use the scheduled appointment date. Shared booking revenue is divided evenly among assigned therapists in the therapist report. Payment totals include only staff-entered confirmed collections.
+
+Supabase reporting views include daily funnel, service sales, therapist sales, campaign performance, customer lifetime history, non-booking contacts, and an operations booking list. They are private to the server service role; the app has no public analytics dashboard yet.
+
+This tracking starts when the new app version is deployed. Historical chat exports are not automatically imported. Campaign attribution works only when WhatsApp provides a referral source; other ad activity and spend need a matching campaign record. Do not use customer messages or assistant estimates as proof of payment.
