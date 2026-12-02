@@ -24,6 +24,7 @@ test("unmatched service questions trigger automatic handoff without requiring a 
 
 test("simple booking requests continue through the booking flow", () => {
   assert.equal(isUnansweredBusinessQuestion("Can I book for tonight?"), false);
+  assert.equal(isUnansweredBusinessQuestion("Book a massage for tonight?"), false);
   assert.equal(isUnansweredBusinessQuestion("أبغى أحجز موعد بكرة"), false);
 });
 
