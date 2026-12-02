@@ -2,6 +2,7 @@
 
 import { calculateFinalAmount, getServiceMenuMessage } from "./BookingPolicy.js";
 import { findBusinessKnowledge } from "./BusinessKnowledge.js";
+import { localizeReply } from "./localization.js";
 
 function isCuppingAddIntent(text = "") {
   return (
@@ -42,7 +43,8 @@ export function planBusinessKnowledgeReply({
 
   if (!item) return null;
 
-  let answer = item.answer;
+  const useEnglish = current.language === "en";
+  let answer = useEnglish && ENGLISH_ANSWERS[item.id] ? ENGLISH_ANSWERS[item.id] : item.answer;
 
   if (isCuppingAddIntent(text)) {
     current.addOns = current.addOns || [];
