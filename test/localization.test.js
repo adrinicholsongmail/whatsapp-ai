@@ -38,6 +38,7 @@ test("all fixed booking prompts render in English for an English conversation", 
     getAddressDetailsQuestion({ addressType: "building" }),
     getAddressDetailsQuestion({ addressType: "house" }),
     getPainAssessmentQuestion(),
+    "كم عدد الأشخاص؟ اكتب رقم مثل 2 أو 3.",
     getPauseMessage()
   ];
   for (const prompt of prompts) {
@@ -84,6 +85,13 @@ test("English cupping add-on response is localized", () => {
     getNextMissingQuestion: () => null
   });
   assert.match(result, /Yes, we can add cupping/);
+  assert.equal(hasArabic(result), false);
+});
+
+test("dynamic unavailable-slot replies are translated with the offered times preserved", () => {
+  const result = localizeReply("المعذرة، الوقت صار غير متاح.\\nالأوقات المتاحة: 15:00، 17:00\\n\\nوش الوقت المناسب لك؟", "en");
+  assert.match(result, /Sorry, that time is no longer available/);
+  assert.match(result, /15:00, 17:00/);
   assert.equal(hasArabic(result), false);
 });
 
