@@ -18,11 +18,9 @@ The customer-service window is per recipient. A staff `READY` message opens the 
 
 A staff command from a number outside `HANDOFF_STAFF_WHATSAPP` is rejected.
 
-## WAIA Connect preparation
+## WAIA Connect production configuration
 
-The app has an opt-in WAIA Connect transport. It is intentionally disabled by default: keep `WHATSAPP_PROVIDER=twilio` until a WAIA connection has been created, its webhook secret and connection ID are installed privately, and the database migration below has been applied.
-
-After the provider trial is connected, configure these Railway service variables without posting their values in chat:
+WAIA Connect is the configured WhatsApp provider. Railway must contain these variables without their values being posted in chat:
 
 - `WHATSAPP_PROVIDER=waia_connect`
 - `WAIA_CONNECT_API_KEY`
@@ -30,9 +28,9 @@ After the provider trial is connected, configure these Railway service variables
 - `WAIA_CONNECT_WEBHOOK_SECRET`
 - `WAIA_CONNECT_API_BASE_URL=https://api.waiaconnect.com`
 
-Set the WAIA webhook URL to `https://<Railway-domain>/waia/webhook`. Apply `migrations/20261130_waia_webhook_events.sql` to the Revive Supabase project before enabling the provider; it gives WAIA event delivery durable deduplication and retry tracking. `/ready` reports whether the selected WhatsApp provider has its required configuration.
+The WAIA webhook URL is `https://<Railway-domain>/waia/webhook`. The Revive Supabase project needs the migrations in this repository, including the webhook-event idempotency migration and the analytics migrations. The `/ready` route checks provider, database, AI, and human-handoff configuration.
 
-WAIA Connect device echoes save staff replies and pause AI for that customer, so staff can continue in the WhatsApp Business app. Staff can resume AI using the existing allowlisted `!return +966...` command sent to the connected business number. Real provider and Meta onboarding still requires the account owner to authorize the connection and configure the account's webhook in the provider dashboard.
+WAIA Connect device echoes record staff replies and pause the AI for that customer. Staff resume the saved conversation with the allowlisted `!return +966...` command sent to the connected business number.
 
 ## Local checks
 
