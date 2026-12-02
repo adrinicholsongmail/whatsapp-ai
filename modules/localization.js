@@ -33,6 +33,7 @@ const TRANSLATIONS = new Map([
   ["ما نقدم مساج لمدة نصف ساعة. المدد المتاحة 60 أو 75 أو 90 أو 120 دقيقة. أي مدة تناسبك؟", "We don’t offer 30-minute massages. Which duration works for you: 60, 75, or 90 minutes?"],
   ["اكتب نعم للتأكيد أو لا للإبقاء على الحجز.", "Reply YES to confirm the cancellation, or NO to keep the booking."],
   ["تمام، بس ما وصلني جواب واضح على السؤال السابق.", "I didn’t catch your answer to the previous question."],
+  ["كم عدد الأشخاص؟ اكتب رقم مثل 2 أو 3.", "How many people is the session for? Please send a number, for example 2 or 3."],
   ["الجلسة للرجال أو للنساء؟\n\n1️⃣ رجال\n2️⃣ نساء\n\nملاحظة: الأخصائي يخدم الرجال فقط، والأخصائية تخدم النساء فقط.", "Is the appointment for a man or a woman?\n\n1️⃣ Man\n2️⃣ Woman\n\nMale therapists serve men, and female therapists serve women."],
   ["الجلسة لشخص واحد أو أكثر؟\n\n1️⃣ شخص واحد\n2️⃣ شخصين بنفس الموقع\n3️⃣ أكثر من شخص\n4️⃣ هدية / حجز لشخص ثاني", "How many people is the session for?\n\n1️⃣ One person\n2️⃣ Two people at the same location\n3️⃣ More than two\n4️⃣ A gift booking for someone else"],
   ["الموقع بيت/فيلا أو عمارة؟\n\n1️⃣ بيت / فيلا\n2️⃣ عمارة / شقة", "Is the location a house/villa or an apartment building?\n\n1️⃣ House / villa\n2️⃣ Apartment building"],
@@ -113,6 +114,10 @@ export function localizeReply(body, language = "ar") {
   if (trimmed.startsWith("هذا الوقت غير متاح حالياً.\nالأوقات المتاحة:")) {
     const options = trimmed.split("الأوقات المتاحة:")[1].trim().replace(/،/g, ", ");
     return "That time isn’t available right now.\nAvailable times: " + options + "\n\nWhat time works for you?";
+  }
+  if (trimmed.startsWith("المعذرة، الوقت صار غير متاح.\\nالأوقات المتاحة:")) {
+    const options = trimmed.split("الأوقات المتاحة:")[1].trim().replace(/،/g, ", ");
+    return "Sorry, that time is no longer available.\\nAvailable times: " + options + "\\n\\nWhat time works for you?";
   }
   if (trimmed.startsWith("الموعد انحجز للتو. الأوقات المتاحة الآن:")) {
     const options = trimmed.split("الأوقات المتاحة الآن:")[1].trim().replace(/،/g, ", ");
