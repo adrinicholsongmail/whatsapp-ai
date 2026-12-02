@@ -8,7 +8,8 @@ import {
   recordBookingPayment,
   markBookingCompleted,
   saveMarketingCampaign,
-  getAnalyticsReport
+  getAnalyticsReport,
+  getStaffBookings
 } from "./database.js";
 import { recordHumanResponse } from "./LearningEngine.js";
 
@@ -39,6 +40,8 @@ export function parseStaffCommand(body = "") {
   if (complete) return { type: "complete", bookingId: complete[1] };
   const report = text.match(/^!report\s+(today|week|month)$/i);
   if (report) return { type: "report", period: report[1].toLowerCase() };
+  const bookings = text.match(/^!bookings\s+today$/i);
+  if (bookings) return { type: "bookings_today" };
   const campaign = text.match(/^!campaign\s+([^|]{2,100})\s*\|\s*([^|]{2,120})\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d{4}-\d{2}-\d{2})\s*\|\s*(\d+(?:\.\d{1,2})?)$/i);
   if (campaign) return { type: "campaign", sourceId: campaign[1].trim(), name: campaign[2].trim(), startDate: campaign[3], endDate: campaign[4], spend: Number(campaign[5]) };
   return null;
@@ -171,6 +174,17 @@ export async function handleStaffCommand(from, body, metadata = {}) {
     }
     if (command.type === "report") {
       await sendMessage(from, await buildStaffReport(command.period));
+      return true;
+    }
+    if (command.type === "bookings_today") {
+      const today = riyadhDate();
+      const bookings = await getStaffBookings(today);
+      const body = bookings.length
+        ? `📋 Today's bookings (Saudi time)\n${bookings.map((b) =>
+            `\n${b.booking_time} | ${b.massage_type || "Service"} | ${b.phone}\nID: ${b.id}\nTherapist: ${b.therapists} | Quote: ${b.quoted_amount_sar ?? "—"} SAR`
+          ).join("\n")}`
+        : "No bookings found for today.";
+      await sendMessage(from, body.slice(0, 1500));
       return true;
     }
   } catch (error) {
