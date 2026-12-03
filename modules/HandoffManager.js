@@ -54,7 +54,7 @@ export function isStaffWindowPing(body = "") {
 export function formatHandoffAlert({ customerPhone, customerName, lastMessage, reason, category }) {
   const customer = cleanPhone(customerPhone);
   const label = String(customerName || "").trim().slice(0, 80);
-  const message = String(lastMessage || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  const message = String(lastMessage || "").trim().slice(0, 3000);
   return [
     "🚨 AI NEEDS HELP — HUMAN REPLY REQUIRED",
     `Customer: ${label ? `${label} (${customer})` : customer}`,
