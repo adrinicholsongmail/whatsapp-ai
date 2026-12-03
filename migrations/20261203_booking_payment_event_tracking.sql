@@ -103,10 +103,10 @@ p as (
 select cu.id customer_id,cu.phone,cu.name,cu.preferred_language,
        cu.created_at first_seen_at,coalesce(c.sessions,0) contact_sessions,
        coalesce(b.bookings,0) bookings,coalesce(b.completed,0) completed_bookings,
-       coalesce(b.cancelled_bookings,0) cancelled_bookings,
        coalesce(b.quoted,0)::numeric(12,2) quoted_sar,
        coalesce(p.paid,0)::numeric(12,2) verified_paid_sar,
-       c.last_contact last_contact_at,b.last_booking last_booking_date
+       c.last_contact last_contact_at,b.last_booking last_booking_date,
+       coalesce(b.cancelled_bookings,0) cancelled_bookings
 from public.customers cu
 left join c on c.customer_id=cu.id
 left join b on b.customer_id=cu.id
