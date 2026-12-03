@@ -383,7 +383,6 @@ export async function cancelBookingForCustomer(bookingId, phone) {
     .eq("id", bookingId)
     .eq("phone", phone)
     .in("status", ["confirmed", "rescheduled"])
-    .not("confirmation_sent_at", "is", null)
     .select("id")
     .maybeSingle();
   if (error) throw error;
