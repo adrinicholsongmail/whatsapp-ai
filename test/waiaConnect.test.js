@@ -98,3 +98,45 @@ test("WAIA webhook test event can verify the endpoint without touching the datab
     claimWhatsAppWebhookEvent: async () => { throw new Error("must not access the database"); }
   }), { status: "ok", test: true });
 });
+
+
+test("a receipt attachment is saved as a contact message and recorded against its matched booking", async () => {
+  const saved = [];
+  const sent = [];
+  const alerts = [];
+  const event = {
+    id: "evt_receipt_1",
+    type: "message.received",
+    data: {
+      message: {
+        id: "wamid_receipt_1",
+        from: "966500000013",
+        type: "image",
+        image: { caption: "Payment receipt" }
+      }
+    }
+  };
+  const user = { current: { mode: "ai", awaitingPaymentReceipt: true, language: "en" }, bookings: [] };
+  const result = await handleWaiaEvent(event, {
+    claimWhatsAppWebhookEvent: async () => true,
+    finishWhatsAppWebhookEvent: async () => {},
+    loadUserStateFromDatabase: async () => user,
+    saveMessageToDatabase: async (...args) => { saved.push(args); },
+    recordCustomerPaymentReceipt: async (phone, sourceId) => {
+      assert.equal(phone, "whatsapp:+966500000013");
+      assert.equal(sourceId, "wamid_receipt_1");
+      return { bookingId: "booking-1", amount: 200 };
+    },
+    saveConversationState: async () => {},
+    sendMessage: async (...args) => { sent.push(args); },
+    sendHandoffAlert: async (...args) => { alerts.push(args); }
+  });
+
+  assert.deepEqual(result, { status: "processed" });
+  assert.equal(saved[0][1], "customer");
+  assert.equal(saved[0][3].providerMessageId, "wamid_receipt_1");
+  assert.equal(sent[0][0], "whatsapp:+966500000013");
+  assert.match(sent[0][1], /recorded against your booking: 200 SAR/);
+  assert.equal(alerts.length, 0);
+  assert.equal(user.current.awaitingPaymentReceipt, undefined);
+});

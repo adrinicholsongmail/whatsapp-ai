@@ -12,7 +12,10 @@ import {
   loadUserStateFromDatabase,
   saveConversationState,
   getDailyTherapistCapacity,
-  getAllActiveBookings
+  getAllActiveBookings,
+  markBookingConfirmationSent,
+  markBookingConfirmationFailed,
+  cancelBookingForCustomer
 } from "./database.js";
 import { saveLearningCase } from "./LearningEngine.js";
 import { sendFirstTimePromo } from "./NotificationEngine.js";
@@ -239,7 +242,7 @@ async function handleExistingBookingNaturalRequest({
     activeBooking.amountPaid = amount;
     await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
       duration,
-      amount_paid: amount
+      quoted_amount_sar: amount
     });
 
     current.changingExistingField = null;
@@ -265,7 +268,7 @@ async function handleExistingBookingNaturalRequest({
 
     await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
       massage_type: activeBooking.type,
-      amount_paid: amount
+      quoted_amount_sar: amount
     });
 
     current.changingExistingField = null;
@@ -333,17 +336,22 @@ async function handleExistingBookingNaturalRequest({
 
   if (isCancelIntent(text)) {
     current.pendingCancelBookingId = activeBooking.id;
-
-    await reply(
-      from,
-      `أكيد، تبغى تلغي الحجز؟
+    const language = /[\u0600-\u06ff]/.test(text) ? "ar" : "en";
+    await reply(from, language === "ar"
+      ? `أكيد، تبغى تلغي الحجز؟
 
 💆 ${activeBooking.type}
 📅 ${formatDateArabic(activeBooking.bookingDate)}
 🕐 ${activeBooking.time}
 
 اكتب نعم للتأكيد أو لا للإبقاء على الحجز.`
-    );
+      : `Would you like to cancel this booking?
+
+💆 ${englishMassageType(activeBooking.type)}
+📅 ${formatDateForLanguage(activeBooking.bookingDate, "en")}
+🕐 ${activeBooking.time}
+
+Reply YES to cancel or NO to keep it.`);
     return true;
   }
 
@@ -370,7 +378,7 @@ async function handleExistingBookingNaturalRequest({
       activeBooking.amountPaid = amount;
       await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
         duration,
-        amount_paid: amount
+        quoted_amount_sar: amount
       });
 
       await reply(from, getBookingUpdateSummary(activeBooking));
@@ -396,7 +404,7 @@ async function handleExistingBookingNaturalRequest({
 
       await updateBookingFieldsInDatabase(activeBooking.dbId || activeBooking.id, {
         massage_type: activeBooking.type,
-        amount_paid: amount
+        quoted_amount_sar: amount
       });
 
       await reply(from, getBookingUpdateSummary(activeBooking));
@@ -426,6 +434,45 @@ async function processIncomingMessage(from, msg, user) {
   let justStarted = false;
 
   const arabicMessage = /[\u0600-\u06ff]/.test(rawText);
+  const paymentReceiptIntent = /\b(?:i (?:have )?paid|payment (?:sent|made|completed)|i sent (?:the )?(?:receipt|transfer)|here(?:'s| is) (?:my )?(?:receipt|proof)|receipt (?:attached|sent)|transfer (?:sent|completed))\b|دفعت|حولت|تم التحويل|ارسلت التحويل|أرسلت التحويل|إيصال التحويل|ايصال التحويل|أرسلت الإيصال|ارسلت الايصال/i.test(rawText);
+  if (paymentReceiptIntent) {
+    current.awaitingPaymentReceipt = true;
+    if (!isHumanMode(user)) {
+      await reply(from, arabicMessage
+        ? "أرسل صورة أو ملف الإيصال هنا عشان أسجله على حجزك."
+        : "Please send the receipt image or file here so I can record it against your booking.");
+    }
+    return;
+  }
+
+  if (current.pendingCancelBookingId) {
+    if (/^(?:yes|confirm|نعم|اي|إي|ايوه|أيوه|اكد|أكد|تأكيد)[.!؟]?$/i.test(rawText)) {
+      const bookingId = current.pendingCancelBookingId;
+      const cancelled = await cancelBookingForCustomer(bookingId, from);
+      delete current.pendingCancelBookingId;
+      if (!cancelled) {
+        await reply(from, arabicMessage
+          ? "ما قدرت ألقى الحجز كحجز قائم. بخلي المنسقة تراجعه."
+          : "I couldn't find that as an active booking. I'll ask the coordinator to review it.");
+        return;
+      }
+      const booking = user.bookings.find((item) => item.id === bookingId || item.dbId === bookingId);
+      if (booking) booking.status = "cancelled";
+      await reply(from, arabicMessage
+        ? "تم إلغاء الحجز. إذا احتجت تحجز من جديد، أنا حاضر."
+        : "Your booking has been cancelled. Message us if you'd like to book again.");
+      return;
+    }
+    if (/^(?:no|keep|لا|الغاء الإلغاء|إلغاء الإلغاء)[.!؟]?$/i.test(rawText)) {
+      delete current.pendingCancelBookingId;
+      await reply(from, arabicMessage ? "تمام، خليت الحجز قائم." : "Okay, I’ve kept the booking.");
+      return;
+    }
+    await reply(from, arabicMessage
+      ? "اكتب نعم لتأكيد الإلغاء أو لا للإبقاء على الحجز."
+      : "Reply YES to confirm cancellation or NO to keep the booking.");
+    return;
+  }
   if (!isHumanMode(user) && (current.complaintDetailsPending || /\b(complaint|refund|overcharged|no.show|charged twice|unprofessional|never (?:came|arrived)|therapist (?:is|was) late)\b|شكوى|اشتكي|أشتكي|استرجاع|استرداد|خصموا مرتين|ما وصل(?:ت)?|تأخر(?:ت)? الأخصائي/i.test(text))) {
     if (!current.complaintDetailsPending) {
       current.complaintDetailsPending = rawText;
@@ -785,9 +832,21 @@ async function processIncomingMessage(from, msg, user) {
 
       user.bookings.push(localBooking);
 
-      await reply(
-        from,
-        `تم الحجز ✅
+      const finalConfirmation = current.language === "en"
+        ? `Booking confirmed ✅
+
+💆 ${englishMassageType(localBooking.type)}
+⏱ ${localBooking.duration} minutes
+👥 People: ${localBooking.peopleCount}
+🧑‍⚕️ Therapist: ${localBooking.therapistGender === "male" ? "Male therapist" : "Female therapist"}
+📅 ${formatDateForLanguage(localBooking.bookingDate, "en")}
+🕐 ${localBooking.time}
+📍 ${localBooking.location}
+🏠 ${localBooking.addressDetails}
+💰 Total: ${localBooking.amountPaid} SAR
+
+To make another booking, just message us.`
+        : `تم الحجز ✅
 
 💆 ${localBooking.type}
 ⏱ ${localBooking.duration} دقيقة
@@ -799,8 +858,15 @@ async function processIncomingMessage(from, msg, user) {
 🏠 ${localBooking.addressDetails}
 💰 المبلغ: ${localBooking.amountPaid} ريال
 
-إذا حبيت تحجز جلسة جديدة، اكتب: حجز جديد`
-      );
+إذا حبيت تحجز جلسة جديدة، اكتب: حجز جديد`;
+      try {
+        await sendMessage(from, finalConfirmation);
+      } catch (error) {
+        await markBookingConfirmationFailed(localBooking.dbId || localBooking.id);
+        throw error;
+      }
+      await markBookingConfirmationSent(localBooking.dbId || localBooking.id);
+      await safeSaveMessage(from, "assistant", finalConfirmation);
 
       user.current = { mode: "ai" };
       await updateCustomerConversationMode(from, "ai");
