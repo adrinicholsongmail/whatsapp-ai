@@ -14,6 +14,7 @@ import {
   setDatabaseClientForTests
 } from "../modules/database.js";
 import { handleIncomingMessage } from "../modules/bookingEngine.js";
+import { setWaiaFetchForTests } from "../modules/waiaConnectClient.js";
 
 function createFakeSupabase(rpcError = null) {
   const tables = {
@@ -112,20 +113,41 @@ function createFakeSupabase(rpcError = null) {
   };
 }
 
-test("complaints collect details and enter human review without issuing a refund", async () => {
+test("complaints and follow-ups alert only staff without replying or issuing a refund", async () => {
   const { tables, client } = createFakeSupabase();
-  setDatabaseClientForTests(client);
   const phone = "whatsapp:+966500000006";
+  const env = {
+    WHATSAPP_PROVIDER: "waia_connect",
+    WAIA_CONNECT_API_KEY: "wc_test_key",
+    WAIA_CONNECT_CONNECTION_ID: "conn_test",
+    HANDOFF_NOTIFICATION_TO: "+966500000099"
+  };
+  const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  const outbound = [];
+  Object.assign(process.env, env);
+  setWaiaFetchForTests(async (_url, options) => {
+    outbound.push(JSON.parse(options.body));
+    return { ok: true, status: 202, json: async () => ({ id: "msg_test" }) };
+  });
+  setDatabaseClientForTests(client);
   try {
     await handleIncomingMessage(phone, { Body: "I want a refund" });
-    assert.match(tables.messages.at(-1).message, /appointment date/);
-    await handleIncomingMessage(phone, { Body: "The therapist never arrived on Friday." });
+    assert.equal(outbound.length, 1);
     assert.equal(tables.customers[0].conversation_mode, "human");
     assert.equal(tables.ai_learning_cases[0].handoff_reason, "complaint_requires_verification");
+    await handleIncomingMessage(phone, { Body: "The therapist never arrived on Friday." });
+    assert.deepEqual(outbound.map((message) => message.to), ["966500000099", "966500000099"]);
+    assert.match(outbound[0].text.body, /I want a refund/);
+    assert.match(outbound[1].text.body, /The therapist never arrived on Friday/);
     assert.equal(tables.bookings.length, 0);
-    assert.match(tables.messages.at(-1).message, /review/);
+    assert.deepEqual(tables.messages.map((message) => message.role), ["customer", "customer"]);
   } finally {
     setDatabaseClientForTests(null);
+    setWaiaFetchForTests(null);
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 

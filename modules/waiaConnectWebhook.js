@@ -134,10 +134,14 @@ async function handleReceivedMessage(event, deps) {
   user.current = { ...(user.current || {}), mode: "human", lastReplySource: "human", humanHandoffReason: `incoming_${kind}` };
   await deps.updateCustomerConversationMode(customerPhone, "human");
   await deps.saveConversationState(customerPhone, user);
-  await deps.sendHandoffAlert({ customerPhone, reason: `incoming_${kind}`, category: "media" });
-  const response = "I’ve received this and asked our coordinator to review it. They’ll get back to you here shortly.";
-  await deps.sendMessage(customerPhone, response);
-  await deps.saveMessageToDatabase(customerPhone, "assistant", response);
+  const caption = String(message[kind]?.caption || message[kind]?.filename || "").trim();
+  await deps.sendHandoffAlert({
+    customerPhone,
+    customerName: user.current.customerProfileName,
+    lastMessage: caption ? `${placeholder} ${caption}` : placeholder,
+    reason: `incoming_${kind}`,
+    category: "media"
+  });
 }
 
 export async function handleWaiaEvent(event, overrides = {}) {
