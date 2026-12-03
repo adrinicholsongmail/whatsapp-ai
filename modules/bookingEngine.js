@@ -248,13 +248,7 @@ async function handoffForPriceReview(from, user, text, current) {
     category: "pricing"
   });
   current.humanHandoffCaseId = learningCase?.id || null;
-  const notified = await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: text, reason: "price_not_verified", category: "pricing" });
-  const isArabic = /[\u0600-\u06ff]/.test(text);
-  await reply(from, isArabic
-    ? "أراجع السعر الدقيق مع المنسقة وأرجع لك قبل تأكيد الحجز."
-    : notified
-      ? "I've alerted our coordinator to confirm the price. They'll reply here."
-      : "I've saved this for coordinator review. Our team will follow up here.");
+  await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: text, reason: "price_not_verified", category: "pricing" });
 }
 
 async function handleExistingBookingNaturalRequest({
@@ -479,26 +473,18 @@ async function processIncomingMessage(from, msg, user) {
 
   const arabicMessage = /[\u0600-\u06ff]/.test(rawText);
   if (!isHumanMode(user) && (current.complaintDetailsPending || /\b(complaint|refund|overcharged|no.show|charged twice|unprofessional|never (?:came|arrived)|therapist (?:is|was) late)\b|شكوى|اشتكي|أشتكي|استرجاع|استرداد|خصموا مرتين|ما وصل(?:ت)?|تأخر(?:ت)? الأخصائي/i.test(text))) {
-    if (!current.complaintDetailsPending) {
-      current.complaintDetailsPending = rawText;
-      await reply(from, arabicMessage
-        ? "آسفين على اللي صار. ممكن ترسل تفاصيل المشكلة وتاريخ الموعد؟ بنراجعها ونرجع لك."
-        : "Sorry about your experience. Please share what happened and your appointment date so we can check and get back to you.");
-      return;
-    }
-    if (!rawText) return;
+    const complaint = [current.complaintDetailsPending, rawText].filter(Boolean).join("\n");
+    if (!complaint) return;
     const saved = await saveLearningCase({
       phone: from,
-      customerMessage: current.complaintDetailsPending + "\n" + rawText,
+      customerMessage: complaint,
       handoffReason: "complaint_requires_verification",
       category: "complaint"
     });
-    if (!saved) throw new Error("Could not save complaint for review.");
     await setMode(from, user, "human");
-    current.humanHandoffCaseId = saved.id;
-    await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: `${current.complaintDetailsPending} ${rawText}`, reason: "complaint_requires_verification", category: "complaint" });
+    current.humanHandoffCaseId = saved?.id || null;
+    await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: complaint, reason: "complaint_requires_verification", category: "complaint" });
     delete current.complaintDetailsPending;
-    await reply(from, arabicMessage ? "وصلت التفاصيل، بنراجعها ونرجع لك." : "Thanks for the details. We’ll review them and get back to you.");
     return;
   }
 
@@ -617,11 +603,7 @@ async function processIncomingMessage(from, msg, user) {
       category: "customer_request"
     });
     current.humanHandoffCaseId = learningCase?.id || null;
-    const notified = await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: rawText, reason: "customer_requested_human", category: "customer request" });
-    await reply(from, arabicMessage
-      ? notified ? "تم تنبيه المنسقة، وبتكمل معك هنا." : "سجلت طلبك للمنسقة، وبيتواصلون معك هنا."
-      : notified ? "I've alerted the coordinator. They'll continue with you here."
-        : "I've saved your request for the coordinator. Our team will follow up here.");
+    await sendHandoffAlert({ customerPhone: from, customerName: current.customerProfileName, lastMessage: rawText, reason: "customer_requested_human", category: "customer request" });
     return;
   }
 
