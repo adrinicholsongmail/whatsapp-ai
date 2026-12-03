@@ -115,7 +115,7 @@ export function mapDbBookingToLocal(b) {
     addressType: b.address_type,
     addressDetails: b.address_details,
     assessmentAnswer: b.assessment_answer,
-    amountPaid: b.amount_paid,
+    amountPaid: b.quoted_amount_sar ?? b.amount_paid,
     date: b.created_at
   };
 }
@@ -315,7 +315,7 @@ export async function saveBookingToDatabase(phone, booking) {
     p_address_type: booking.addressType ?? null,
     p_address_details: booking.addressDetails ?? null,
     p_assessment_answer: booking.assessmentAnswer ?? null,
-    p_amount_paid: booking.amountPaid ?? null
+    p_amount_paid: null
   });
 
   if (error) {
@@ -345,6 +345,77 @@ export async function saveBookingToDatabase(phone, booking) {
     if (analyticsError) throw analyticsError;
   }
   return savedBooking;
+}
+
+export async function markBookingConfirmationSent(bookingId) {
+  if (!bookingId) throw new Error("Booking ID is required.");
+  const now = new Date().toISOString();
+  const { error } = await requireDatabase().from("bookings").update({
+    status: "confirmed",
+    confirmation_sent_at: now,
+    confirmation_delivery_status: "sent",
+    updated_at: now
+  }).eq("id", bookingId);
+  if (error) throw error;
+}
+
+export async function markBookingConfirmationFailed(bookingId) {
+  if (!bookingId) return;
+  const now = new Date().toISOString();
+  const { error } = await requireDatabase().from("bookings").update({
+    status: "confirmation_failed",
+    confirmation_delivery_status: "failed",
+    updated_at: now
+  }).eq("id", bookingId).is("confirmation_sent_at", null);
+  if (error) throw error;
+}
+
+export async function cancelBookingForCustomer(bookingId, phone) {
+  if (!bookingId || !phone) throw new Error("Booking and customer phone are required.");
+  const now = new Date().toISOString();
+  const { data, error } = await requireDatabase().from("bookings")
+    .update({
+      status: "cancelled",
+      cancelled_at: now,
+      cancellation_reason: "customer_requested",
+      updated_at: now
+    })
+    .eq("id", bookingId)
+    .eq("phone", phone)
+    .in("status", ["confirmed", "rescheduled"])
+    .not("confirmation_sent_at", "is", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  return Boolean(data?.id);
+}
+
+export async function recordCustomerPaymentReceipt(phone, sourceMessageId) {
+  if (!phone || !sourceMessageId) return { needsReview: true, reason: "missing_receipt_id" };
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  const bookings = (await getCustomerBookings(phone))
+    .filter((booking) =>
+      ["confirmed", "rescheduled"].includes(booking.status) &&
+      booking.confirmation_sent_at &&
+      booking.booking_date >= today &&
+      Number(booking.quoted_amount_sar) > 0
+    )
+    .sort((a, b) => String(a.booking_date).localeCompare(String(b.booking_date)) ||
+      String(a.booking_time).localeCompare(String(b.booking_time)));
+  if (bookings.length !== 1) {
+    return { needsReview: true, reason: bookings.length ? "multiple_active_bookings" : "no_matching_booking" };
+  }
+  const booking = bookings[0];
+  const result = await recordBookingPayment({
+    bookingId: booking.id,
+    amount: booking.quoted_amount_sar,
+    method: "customer_receipt",
+    staffPhone: phone,
+    sourceMessageId
+  });
+  return { ...result, bookingId: booking.id, amount: Number(booking.quoted_amount_sar) };
 }
 
 export async function updateBookingStatusInDatabase(bookingId, status) {
