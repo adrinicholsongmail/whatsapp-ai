@@ -1,13 +1,18 @@
 alter table public.bookings
   add column if not exists confirmation_sent_at timestamptz,
   add column if not exists cancelled_at timestamptz,
-  add column if not exists cancellation_reason text;
+  add column if not exists cancellation_reason text,
+  add column if not exists confirmation_delivery_status text not null default 'pending';
 
 -- Older records were created only after the customer confirmed the booking.
 update public.bookings
 set confirmation_sent_at = created_at
 where confirmation_sent_at is null
   and status in ('confirmed','rescheduled','completed','cancelled','canceled');
+
+update public.bookings
+set confirmation_delivery_status = 'sent'
+where confirmation_sent_at is not null and confirmation_delivery_status = 'pending';
 
 update public.bookings
 set cancelled_at = updated_at
