@@ -140,3 +140,29 @@ test("a receipt attachment is saved as a contact message and recorded against it
   assert.equal(alerts.length, 0);
   assert.equal(user.current.awaitingPaymentReceipt, undefined);
 });
+
+test("unhandled media alerts staff without replying to the customer", async () => {
+  const user = { current: { mode: "ai" }, bookings: [] };
+  const alerts = [];
+  const saved = [];
+  const result = await handleWaiaEvent({
+    id: "evt_unhandled_image",
+    type: "message.received",
+    data: { message: { id: "wamid_image", from: "966500000013", type: "image", image: { caption: "Can you look at this?" } } }
+  }, {
+    claimWhatsAppWebhookEvent: async () => true,
+    finishWhatsAppWebhookEvent: async () => {},
+    loadUserStateFromDatabase: async () => user,
+    saveMessageToDatabase: async (...args) => { saved.push(args); },
+    updateCustomerConversationMode: async (_phone, mode) => assert.equal(mode, "human"),
+    saveConversationState: async () => {},
+    sendMessage: async () => assert.fail("handoff must not send a customer reply"),
+    sendHandoffAlert: async (alert) => { alerts.push(alert); }
+  });
+  assert.deepEqual(result, { status: "processed" });
+  assert.equal(user.current.mode, "human");
+  assert.deepEqual(saved.map((row) => row[1]), ["customer"]);
+  assert.equal(alerts.length, 1);
+  assert.equal(alerts[0].customerPhone, "whatsapp:+966500000013");
+  assert.match(alerts[0].lastMessage, /Can you look at this\?/);
+});
