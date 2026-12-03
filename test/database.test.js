@@ -7,6 +7,10 @@ import {
   saveBookingToDatabase,
   saveMessageToDatabase,
   updateBookingDateTimeInDatabase,
+  markBookingConfirmationSent,
+  markBookingConfirmationFailed,
+  cancelBookingForCustomer,
+  recordCustomerPaymentReceipt,
   setDatabaseClientForTests
 } from "../modules/database.js";
 import { handleIncomingMessage } from "../modules/bookingEngine.js";
@@ -33,6 +37,7 @@ function createFakeSupabase(rpcError = null) {
     delete() { this.action = "delete"; return this; }
     eq(field, value) { this.filters.push([field, value]); return this; }
     in(field, values) { this.filters.push([field, values, "in"]); return this; }
+    is(field, value) { this.filters.push([field, value, "is"]); return this; }
     order() { return this; }
     limit() { return this; }
     maybeSingle() { return this.execute(true); }
@@ -41,7 +46,7 @@ function createFakeSupabase(rpcError = null) {
     async execute(single) {
       let records = tables[this.table];
       const matches = (row) => this.filters.every(([field, value, op]) =>
-        op === "in" ? value.includes(row[field]) : row[field] === value
+        op === "in" ? value.includes(row[field]) : op === "is" ? row[field] === value : row[field] === value
       );
       if (this.action === "insert") {
         records.push(...this.payload.map((row) => ({ id: `id-${records.length + 1}`, ...row })));
@@ -213,6 +218,7 @@ test("booking creation and rescheduling use atomic Supabase database functions",
     assert.equal(booking.id, "booking-from-rpc");
     assert.equal(rpcCalls[0].name, "create_booking_if_available");
     assert.equal(rpcCalls[0].args.p_booking_time, "14:00");
+    assert.equal(rpcCalls[0].args.p_amount_paid, null);
 
     await updateBookingDateTimeInDatabase("booking-id", "2026-12-03", "15:00", "whatsapp:+966500000003");
     assert.equal(rpcCalls[1].name, "reschedule_booking_if_available");
@@ -329,6 +335,83 @@ test("inbound messages retain provider ID and ad referral in a contact-session R
     assert.equal(tables.messages[0].message, "Hello Revive");
     assert.equal(tables.contact_sessions[0].source_id, "meta-ad-1");
     assert.equal(tables.contact_sessions[0].inbound_message_count, 1);
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+
+test("booking confirmation is timestamped only after the outbound confirmation succeeds", async () => {
+  const { tables, client } = createFakeSupabase();
+  tables.bookings.push({ id: "booking-confirm", status: "confirmed", confirmation_sent_at: null });
+  setDatabaseClientForTests(client);
+  try {
+    await markBookingConfirmationSent("booking-confirm");
+    assert.ok(tables.bookings[0].confirmation_sent_at);
+    assert.equal(tables.bookings[0].confirmation_delivery_status, "sent");
+    assert.equal(tables.bookings[0].status, "confirmed");
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("failed confirmation delivery is not counted as a confirmed booking", async () => {
+  const { tables, client } = createFakeSupabase();
+  tables.bookings.push({ id: "booking-failed", status: "confirmed", confirmation_sent_at: null });
+  setDatabaseClientForTests(client);
+  try {
+    await markBookingConfirmationFailed("booking-failed");
+    assert.equal(tables.bookings[0].confirmation_sent_at, null);
+    assert.equal(tables.bookings[0].confirmation_delivery_status, "failed");
+    assert.equal(tables.bookings[0].status, "confirmation_failed");
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("customer confirmation of cancellation timestamps the cancellation on their own booking", async () => {
+  const { tables, client } = createFakeSupabase();
+  tables.bookings.push({
+    id: "booking-cancel",
+    phone: "whatsapp:+966500000010",
+    status: "confirmed",
+    confirmation_sent_at: "2026-12-02T12:00:00Z"
+  });
+  setDatabaseClientForTests(client);
+  try {
+    assert.equal(await cancelBookingForCustomer("booking-cancel", "whatsapp:+966500000010"), true);
+    assert.equal(tables.bookings[0].status, "cancelled");
+    assert.equal(tables.bookings[0].cancellation_reason, "customer_requested");
+    assert.ok(tables.bookings[0].cancelled_at);
+    assert.equal(await cancelBookingForCustomer("booking-cancel", "whatsapp:+966500000011"), false);
+  } finally {
+    setDatabaseClientForTests(null);
+  }
+});
+
+test("payment receipt records the quoted amount only for one confirmed upcoming booking", async () => {
+  const { tables, client } = createFakeSupabase();
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit"
+  }).format(new Date());
+  tables.bookings.push({
+    id: "booking-receipt",
+    phone: "whatsapp:+966500000012",
+    status: "confirmed",
+    confirmation_sent_at: new Date().toISOString(),
+    booking_date: today,
+    booking_time: "18:00",
+    quoted_amount_sar: 200
+  });
+  setDatabaseClientForTests(client);
+  try {
+    const result = await recordCustomerPaymentReceipt("whatsapp:+966500000012", "wamid_receipt");
+    assert.equal(result.amount, 200);
+    assert.equal(result.bookingId, "booking-receipt");
+    assert.equal(tables.booking_payments.length, 1);
+    assert.equal(tables.booking_payments[0].amount_sar, 200);
+    assert.equal(tables.booking_payments[0].method, "customer_receipt");
+    assert.equal(tables.booking_payments[0].source_message_id, "wamid_receipt");
   } finally {
     setDatabaseClientForTests(null);
   }
