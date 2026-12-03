@@ -434,6 +434,17 @@ async function processIncomingMessage(from, msg, user) {
   let justStarted = false;
 
   const arabicMessage = /[\u0600-\u06ff]/.test(rawText);
+  const paymentReceiptIntent = /\b(?:i (?:have )?paid|payment (?:sent|made|completed)|i sent (?:the )?(?:receipt|transfer)|here(?:'s| is) (?:my )?(?:receipt|proof)|receipt (?:attached|sent)|transfer (?:sent|completed))\b|دفعت|حولت|تم التحويل|ارسلت التحويل|أرسلت التحويل|إيصال التحويل|ايصال التحويل|أرسلت الإيصال|ارسلت الايصال/i.test(rawText);
+  if (paymentReceiptIntent) {
+    current.awaitingPaymentReceipt = true;
+    if (!isHumanMode(user)) {
+      await reply(from, arabicMessage
+        ? "أرسل صورة أو ملف الإيصال هنا عشان أسجله على حجزك."
+        : "Please send the receipt image or file here so I can record it against your booking.");
+    }
+    return;
+  }
+
   if (current.pendingCancelBookingId) {
     if (/^(?:yes|confirm|نعم|اي|إي|ايوه|أيوه|اكد|أكد|تأكيد)[.!؟]?$/i.test(rawText)) {
       const bookingId = current.pendingCancelBookingId;
