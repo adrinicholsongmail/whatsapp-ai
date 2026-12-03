@@ -106,6 +106,7 @@ async function buildStaffReport(period) {
   const contacts = sum(data.funnel, "contact_sessions");
   const conversions = sum(data.funnel, "converted_sessions");
   const bookings = sum(data.funnel, "bookings_created");
+  const cancelled = sum(data.funnel, "cancelled_bookings");
   const quoted = sum(data.funnel, "quoted_sar");
   const paid = sum(data.services, "verified_paid_sar");
   const serviceTotals = new Map();
@@ -117,7 +118,8 @@ async function buildStaffReport(period) {
   const conversion = contacts ? (100 * conversions / contacts).toFixed(1) : "0.0";
   return `📊 Revive ${period} report (${start} to ${end})
 Contacts: ${contacts}
-Bookings: ${bookings}
+Bookings confirmed: ${bookings}
+Cancellations: ${cancelled}
 Contact-to-booking: ${conversion}%
 Quoted value: ${quoted.toFixed(2)} SAR
 Verified collected: ${paid.toFixed(2)} SAR
