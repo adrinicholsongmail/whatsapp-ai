@@ -1,0 +1,9 @@
+# Revive silent pilot
+
+The WAIA endpoint receives signed fresh events for the existing connection only. In observe mode there is no import of the old server or its messaging transports, and no support for the old Twilio route. The server stores minimal derived event fields and only tightly allowlisted reusable staff wording, never free-form client messages, phone numbers, audio, media files, or receipt amounts. No backfill or model endpoint is used. Authorized staff still manage bookings and payments in their existing workflow.
+
+The gated schedule offers date/week and past dates. Review candidates against WhatsApp, then explicitly set date, time, therapist, quote and payment status. For changes and cancellations edit the original schedule entry; treat additional event rows as evidence rather than another booking. The dialogue sheet groups recent traffic into supported intents. Candidate replies are drafts, and approvals are stored separately and never trigger or enable sending.
+
+Production requires the additive SQL migration, normal WAIA signing and DB variables, REVIVE_WHATSAPP_MODE=observe, a fresh UTC REVIVE_OBSERVER_CUTOFF, and a strong random REVIVE_OBSERVER_IDENTITY_KEY. Dashboard login stays disabled until REVIVE_OBSERVER_DASHBOARD_PASSWORD is privately provisioned; never share via public chat or URLs. Use role-specific access before broadening beyond this pilot. Verify staff sends from their actual WhatsApp surface reach the observer. A working health endpoint is not proof of live event collection or complete schedule coverage.
+
+Do not revert to an active-mode deployment during troubleshooting; that can re-enable automatic replies. Stop collection with a future cutoff or by pausing the WAIA webhook after coordinating availability. Do not enable customer replies without separate approval.
