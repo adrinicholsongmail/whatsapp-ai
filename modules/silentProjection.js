@@ -7,6 +7,44 @@ function isoDate(v) {
   const d = new Date(v);
   return Number.isFinite(+d) && d.toISOString().slice(0,10) === v ? v : null;
 }
+const arNorm=s=>s.normalize("NFKC").replace(/[\u064b-\u065f\u0670ـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه");
+const monthKeys=["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
+const weekdayKeys=["الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه","السبت"];
+function field(copy, labels) {
+  const found=arNorm(copy).split(/\r?\n/).flatMap(line=>{
+    const parts=line.match(/^[^\p{L}\p{N}]*(.*?)\s*[:：]\s*(.*?)\s*$/u);
+    return parts&&labels.includes(parts[1].trim().toLowerCase())?[parts[2]]:[];
+  });
+  return found.length===1?found[0]:"";
+}
+function localBookingDate(value, occurred) {
+  const v=value.trim().replace(/\*/g,"").trim();
+  if(isoDate(v)) return v;
+  const match=v.match(/^(?:(الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمعه|السبت)\s*)?(\d{1,2})\s*([\u0600-\u06ff]+)(?:\s+(\d{4}))?$/);
+  if(!match) return null;
+  const [,weekday,day,month,year]=match;
+  const mi=monthKeys.indexOf(month);
+  if(mi<0||+day<1||+day>31) return null;
+  const today=new Date(occurred.valueOf()+3*3600000).toISOString().slice(0,10);
+  const y=+today.slice(0,4);
+  const pad=x=>String(x).padStart(2,"0");
+  const candidates=(year?[+year]:[y,y+1]).map(x=>x+"-"+pad(mi+1)+"-"+pad(day)).filter(isoDate);
+  return candidates.find(date=>{
+    const delta=(Date.parse(date)-Date.parse(today))/86400000;
+    return delta>=0&&delta<=93&&(!weekday||weekdayKeys[new Date(date).getUTCDay()]===weekday);
+  })??null;
+}
+function localBookingTime(value) {
+  const m=value.trim().match(/^(\d{1,2})(?:\s*:\s*([0-5]\d))?\s*(صباحا?|مساء?|م|ص|am|pm)?$/i);
+  if(!m) return null;
+  let h=+m[1];
+  const a=m[3]?.toLowerCase();
+  if(a){
+    if(h<1||h>12) return null;
+    h=(h%12)+(/^(?:مساء?|م|pm)$/.test(a)?12:0);
+  } else if(h>=1&&h<=10) h+=12;
+  return h>=12&&h<=22&&(h!==22||!m[2]||m[2]==="00")?String(h).padStart(2,"0")+":"+(m[2]??"00"):null;
+}
 export function project(event,key,connection) {
   if (!key || !connection || event.connection?.id !== connection) return null;
   const m = event.data?.message;
@@ -30,11 +68,16 @@ export function project(event,key,connection) {
   const changed = /\brescheduled\b|تم\s+(?:تغيير|تعديل)\s+(?:حجزك|الحجز|موعدك)/i.test(copy);
   const quotes = staff ? [...new Set([...copy.matchAll(/(?:^|[^\d.,])([1-9]\d{0,3}(?:[.,]\d\d)?)[ \t]*(?:SAR\b|SR\b|ريال|ر\.?س)/gi)].map(x=>Number(x[1].replace(",","."))))] : [];
   const ambiguousPrice = /\b(?:deposit|balance|remaining|discount|delivery fee|starts? from|or)\b|عربون|متبقي|خصم|توصيل|ابتداء|\sأو\s/i.test(copy);
-  const quoted = quotes.length === 1 && !ambiguousPrice ? quotes[0] : null;
+  const labelPrice=field(copy,["اجمالي الفاتوره","الاجمالي","total","total price"]).match(/^([1-9]\d{0,3}(?:[.,]\d{1,2})?)\s*(?:ريال|sar|sr|ر\.?س)?$/i);
+  const quoted = confirmed&&labelPrice ? Number(labelPrice[1].replace(",", ".")) : quotes.length === 1 && !ambiguousPrice ? quotes[0] : null;
+  const dayLine=field(copy,["اليوم","التاريخ","date","day"]);
+  const hourLine=field(copy,["الساعه","الوقت","time"]);
+  const bookedDate=dayLine?localBookingDate(dayLine,time):dateMatches.length===1?isoDate(dateMatches[0]):null;
+  const bookedTime=hourLine?localBookingTime(hourLine):times.length===1?times[0]:null;
   let kind = staff ? "staff_activity" : receipt ? "media_review" : "customer_activity";
   if (staff) {
     if (cancelled || changed || confirmed) kind = "schedule_review";
-    if (confirmed && !cancelled && !changed && isoDate(dateMatches[0]) && dateMatches.length === 1 && times.length === 1) kind = "confirmation_candidate";
+    if (confirmed && !cancelled && !changed && bookedDate && bookedTime) kind = "confirmation_candidate";
     if (kind === "staff_activity" && quotes.length) kind = "quote_review";
   }
   // Only retain operational fields from a staff confirmation, not the transcript or any receipt.
@@ -50,6 +93,14 @@ export function project(event,key,connection) {
       const v=matches.length===1?matches[0][1].trim():"";
       if(v&&v.length<=max) booking[k]=v;
     }
+    const arabicService=field(copy,["نوع المساج","نوع الخدمه"]);
+    if(arabicService&&arabicService.length<=100) booking.service=arabicService;
+    const arabicDuration=field(copy,["المده","مده الجلسه"]).match(/^(\d{2,3})\s*(?:دقيقه|دقائق)?$/);
+    if(arabicDuration&&+arabicDuration[1]>=15&&+arabicDuration[1]<=360) booking.duration=+arabicDuration[1];
+    const district=field(copy,["الحي","district","neighborhood"]);
+    if(district&&district.length<=80&&!booking.district)booking.district=district;
+    const addr=field(copy,["الموقع","العنوان","address","location"]);
+    if(addr&&addr.length<=500&&!booking.location)booking.location=addr;
     const durations=[...copy.matchAll(/^(?:duration|المدة|مدة الجلسة)\s*[:：]\s*(\d{2,3})\s*(?:min(?:utes?)?|دقيقة|دقائق)?\s*$/gim)];
     if(durations.length===1&&+durations[0][1]>=15&&+durations[0][1]<=360) booking.duration=+durations[0][1];
   }
@@ -58,6 +109,6 @@ export function project(event,key,connection) {
     direction:staff?"staff":"customer", kind, media_type:m.type, quoted_sar:quoted,
     ...(inbound && m.type==="text" ? faqIntent(copy) ?? {} : {}),
     staff_example:staff && m.type==="text" ? safeStaffExample(copy) : null,
-    visit_date:kind==="confirmation_candidate"?dateMatches[0]:null,
-    visit_time:kind==="confirmation_candidate"?times[0]:null };
+    visit_date:kind==="confirmation_candidate"?bookedDate:null,
+    visit_time:kind==="confirmation_candidate"?bookedTime:null };
 }

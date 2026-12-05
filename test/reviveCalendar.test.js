@@ -49,3 +49,11 @@ test("authenticated calendar, sample, details, edits, and silent webhook",async 
   assert.equal(JSON.parse(calls.at(-1).o.body).booking_details.phone,details.phone);
   assert.equal((await (await fetch(url+"/ready")).json()).mode,"silent");
 });
+test("Revive Arabic quick reply uses labeled Saudi time and quoted total",()=>{
+  const x=staff("✨ تم تأكيد موعدك ✨\n🗓️ اليوم: الاثنين٧ ديسمبر\n🕔الساعه:٧:٠٠\n👤الخدمة:نساء\n💆نوع المساج: استرخاء\n⏱️المدة:٧٥ دقيقة\n💰اجمالي الفاتوره:٤٠٠\n🚗 يرجى الاستعداد قبل ٣٠ دقيقة.");
+  x.data.message.timestamp="2026-12-05T17:50:00.000Z";
+  const r=project(x,identityKey,connection);
+  assert.deepEqual([r.kind,r.visit_date,r.visit_time,r.quoted_sar,r.booking_details.service,r.booking_details.duration],["confirmation_candidate","2026-12-07","19:00",400,"استرخاء",75]);
+  x.data.message.text.body=x.data.message.text.body.replace("الاثنين","الثلاثاء");
+  assert.equal(project(x,identityKey,connection).kind,"schedule_review");
+});
