@@ -34,6 +34,12 @@ test("authenticated calendar, sample, details, edits, and silent webhook",async 
   const oldsize=calls.length;
   const demo=await fetch(url+"/revive/schedule?preview=1",{headers:hdr});
   assert.match(await demo.text(),/Sample data only/);assert.equal(calls.length,oldsize);
+  const friday=await fetch(url+"/revive/schedule?date=2026-12-11",{headers:hdr});
+  const fridayHtml=await friday.text();
+  assert.match(fridayHtml,/Friday: first start 14:00 · last start 22:30/);
+  assert.match(fridayHtml,/scope="row">22:30/);
+  assert.doesNotMatch(fridayHtml,/scope="row">12:00/);
+  assert.doesNotMatch(markup.split("</section>")[0],/scope="row">22:30/);
   const post=new URLSearchParams({token,id,date,time:"17:30",therapist:"James",status:"confirmed",payment:"paid_verified",quote:"210",district:"Jalmuda",duration:"90"});
   assert.equal((await fetch(url+"/revive/schedule",{method:"POST",headers:hdr,redirect:"manual",body:post})).status,303);
   assert.equal(JSON.parse(calls.at(-1).o.body).booking_details.duration,90);
@@ -56,4 +62,13 @@ test("Revive Arabic quick reply uses labeled Saudi time and quoted total",()=>{
   assert.deepEqual([r.kind,r.visit_date,r.visit_time,r.quoted_sar,r.booking_details.service,r.booking_details.duration],["confirmation_candidate","2026-12-07","19:00",400,"استرخاء",75]);
   x.data.message.text.body=x.data.message.text.body.replace("الاثنين","الثلاثاء");
   assert.equal(project(x,identityKey,connection).kind,"schedule_review");
+});
+test("Friday 10:30 PM is recognized; ordinary 10:30 PM and Friday morning need review",()=>{
+  for(const [d,day,h,expected] of [[11,"الجمعة","١٠:٣٠","22:30"],[10,"الخميس","١٠:٣٠",null],[11,"الجمعة","١:٠٠",null],[11,"الجمعة","٢:٠٠","14:00"]]) {
+    const x=staff("✨ تم تأكيد موعدك ✨\n🗓️ اليوم: "+day+d+" ديسمبر\n🕔الساعه:"+h);
+    x.data.message.timestamp="2026-12-05T17:50:00.000Z";
+    const r=project(x,identityKey,connection);
+    assert.equal(r.visit_time,expected);
+    assert.equal(r.kind,expected?"confirmation_candidate":"schedule_review");
+  }
 });

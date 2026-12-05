@@ -92,7 +92,9 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
   const slices=Array.from({length:days},(_,i)=>{
     const d=dateAt(i);
     const list=rows.filter(r=>r.visit_date===d);
-    const times=[...new Set([...startingSlots,...list.map(r=>r.visit_time?.slice(0,5)).filter(Boolean)])].sort();
+    const friday=new Date(d+"T12:00:00Z").getUTCDay()===5;
+    const guide=friday?[...startingSlots.filter(t=>t>="14:00"),"22:30"]:startingSlots;
+    const times=[...new Set([...guide,...list.map(r=>r.visit_time?.slice(0,5)).filter(Boolean)])].sort();
     const pretty=new Intl.DateTimeFormat("en-GB",{weekday:"long",month:"short",day:"numeric",timeZone:"UTC"}).format(new Date(d));
     const headings=visible.map(([,name])=>'<th scope="col">'+esc(name)+'</th>').join("");
     const cells=times.map(t=>'<tr><th scope="row">'+esc(t)+'</th>'+visible.map(([k])=>{
@@ -118,7 +120,7 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
       }).join("");
       return '<td>'+ (conflicts?'<strong class="conflict">Double-booked start</strong>':'')+cards+'</td>';
     }).join("")+'</tr>').join("");
-    return '<section class="day"><h2>'+esc(pretty)+'</h2><div class="table-wrap"><table class="grid"><thead><tr><th scope="col">Time</th>'+headings+'</tr></thead><tbody>'+cells+'</tbody></table></div></section>';
+    return '<section class="day"><h2>'+esc(pretty)+'</h2>'+(friday?'<p class="hint">Friday: first start 14:00 · last start 22:30, subject to availability.</p>':'')+'<div class="table-wrap"><table class="grid"><thead><tr><th scope="col">Time</th>'+headings+'</tr></thead><tbody>'+cells+'</tbody></table></div></section>';
   }).join("");
   return '<form class="filters" method="get"><label>Date <input type="date" name="date" value="'+esc(date)+'"></label><label>View <select name="days"><option value="1">Day</option><option value="7"'+(days===7?' selected':'')+'>Week</option></select></label><label>Therapist <select name="therapist"><option value="">All therapists</option>'+options+'</select></label>'+(demo?'<input type="hidden" name="preview" value="1">':'')+'<button>View</button></form>'+
     '<nav class="links" aria-label="Calendar navigation"><a href="'+esc(link(dateAt(-days)))+'">Previous</a><a href="'+esc(link(calendarDate()))+'">Today</a><a href="'+esc(link(dateAt(days)))+'">Next</a></nav>'+

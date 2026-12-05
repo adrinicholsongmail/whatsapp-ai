@@ -34,7 +34,7 @@ function localBookingDate(value, occurred) {
     return delta>=0&&delta<=93&&(!weekday||weekdayKeys[new Date(date).getUTCDay()]===weekday);
   })??null;
 }
-function localBookingTime(value) {
+function localBookingTime(value, friday) {
   const m=value.trim().match(/^(\d{1,2})(?:\s*:\s*([0-5]\d))?\s*(صباحا?|مساء?|م|ص|am|pm)?$/i);
   if(!m) return null;
   let h=+m[1];
@@ -43,7 +43,8 @@ function localBookingTime(value) {
     if(h<1||h>12) return null;
     h=(h%12)+(/^(?:مساء?|م|pm)$/.test(a)?12:0);
   } else if(h>=1&&h<=10) h+=12;
-  return h>=12&&h<=22&&(h!==22||!m[2]||m[2]==="00")?String(h).padStart(2,"0")+":"+(m[2]??"00"):null;
+  const hm=String(h).padStart(2,"0")+":"+(m[2]??"00");
+  return hm>=(friday?"14:00":"12:00")&&hm<=(friday?"22:30":"22:00")?hm:null;
 }
 export function project(event,key,connection) {
   if (!key || !connection || event.connection?.id !== connection) return null;
@@ -73,7 +74,9 @@ export function project(event,key,connection) {
   const dayLine=field(copy,["اليوم","التاريخ","date","day"]);
   const hourLine=field(copy,["الساعه","الوقت","time"]);
   const bookedDate=dayLine?localBookingDate(dayLine,time):dateMatches.length===1?isoDate(dateMatches[0]):null;
-  const bookedTime=hourLine?localBookingTime(hourLine):times.length===1?times[0]:null;
+  const friday=!!bookedDate&&new Date(bookedDate+"T12:00:00Z").getUTCDay()===5;
+  const timeCandidate=hourLine?localBookingTime(hourLine,friday):times.length===1?times[0]:null;
+  const bookedTime=friday&&timeCandidate&&(timeCandidate<"14:00"||timeCandidate>"22:30")?null:timeCandidate;
   let kind = staff ? "staff_activity" : receipt ? "media_review" : "customer_activity";
   if (staff) {
     if (cancelled || changed || confirmed) kind = "schedule_review";
