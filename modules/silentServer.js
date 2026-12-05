@@ -27,10 +27,52 @@ const calendarDate = () => new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Riyad
 const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const heading = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">';
 const dateOk = s => /^20\d\d-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
-function page(date, days, rows, review, token) {
-  const cells = rows.map(x=>`<tr><td>${esc(x.visit_date)}</td><td>${esc(x.visit_time.slice(0,5))}</td><td>${esc(x.therapist)}</td><td>${esc(x.status)}</td><td>${esc(x.quoted_sar)}</td><td>${esc(x.payment_state)}</td></tr>`).join("");
+
+const startingSlots = ["17:30","19:00","20:30","22:00"];
+const roster = ["Daisy","James","Jenalyn","Sandra"];
+const staffKey = name => {
+  const n = String(name ?? "").trim().toLowerCase();
+  return n === "sandray" ? "sandra" : n;
+};
+function scheduleGrid(date, days, rows, staffFilter) {
+  const staff=new Map(roster.map(n=>[staffKey(n),n]));
+  for(const r of rows) if(r.therapist && !staff.has(staffKey(r.therapist))) staff.set(staffKey(r.therapist),r.therapist);
+  const selected=staff.has(staffFilter) ? staffFilter : "";
+  const visible=[...staff].filter(([k])=>!selected||k===selected);
+  const options=[...staff].map(([k,n])=>'<option value="'+esc(k)+'"'+(k===selected?' selected':'')+'>'+esc(n)+'</option>').join("");
+  const dateAt = n=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
+  const link = d=>'?'+new URLSearchParams({date:d,days:String(days),therapist:selected});
+  const slices=Array.from({length:days},(_,i)=>{
+    const d=dateAt(i);
+    const list=rows.filter(r=>r.visit_date===d);
+    const times=[...new Set([...startingSlots,...list.map(r=>r.visit_time?.slice(0,5)).filter(Boolean)])].sort();
+    const pretty=new Intl.DateTimeFormat("en-GB",{weekday:"long",month:"short",day:"numeric",timeZone:"UTC"}).format(new Date(d));
+    const headings=visible.map(([,name])=>'<th scope="col">'+esc(name)+'</th>').join("");
+    const cells=times.map(t=>'<tr><th scope="row">'+esc(t)+'</th>'+visible.map(([k])=>{
+      const bookings=list.filter(r=>staffKey(r.therapist)===k&&r.visit_time?.slice(0,5)===t);
+      if(!bookings.length) return '<td class="unknown">Check availability</td>';
+      const conflicts=bookings.filter(r=>r.status==="confirmed").length>1;
+      const cards=bookings.map(r=>{
+        const label=r.status==="confirmed"?"Booked":"Cancelled";
+        const status=r.status==="confirmed"?"booked":"cancelled";
+        const payment={pending:"Payment pending",deposit_verified:"Deposit verified",paid_verified:"Paid verified"}[r.payment_state]??"";
+        const shortRef=r.revive_silent_events?.client_ref?.slice(0,8);
+        const note=[shortRef?"Ref "+shortRef:"",r.quoted_sar==null?"":String(r.quoted_sar)+" SAR",payment].filter(Boolean).join(" · ");
+        return '<div class="card '+status+'"><strong>'+label+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+'</div>';
+      }).join("");
+      return '<td>'+ (conflicts?'<strong class="conflict">Double-booked start</strong>':'')+cards+'</td>';
+    }).join("")+'</tr>').join("");
+    return '<section class="day"><h2>'+esc(pretty)+'</h2><div class="table-wrap"><table class="grid"><thead><tr><th scope="col">Time</th>'+headings+'</tr></thead><tbody>'+cells+'</tbody></table></div></section>';
+  }).join("");
+  return '<form class="filters" method="get"><label>Date <input type="date" name="date" value="'+esc(date)+'"></label><label>View <select name="days"><option value="1">Day</option><option value="7"'+(days===7?' selected':'')+'>Week</option></select></label><label>Therapist <select name="therapist"><option value="">All therapists</option>'+options+'</select></label><button>View</button></form>'+
+    '<nav class="links" aria-label="Calendar navigation"><a href="'+esc(link(dateAt(-days)))+'">Previous</a><a href="'+esc(link(calendarDate()))+'">Today</a><a href="'+esc(link(dateAt(days)))+'">Next</a></nav>'+
+    '<p class="legend"><span class="booked">Booked</span> <span class="cancelled">Cancelled</span> <span class="unknown">Check availability</span></p>'+
+    '<p class="hint">Saudi time · Start times only. Blank booking records don’t prove a therapist is free. Check shifts, session lengths and travel before filling a slot.</p>'+slices;
+}
+
+function page(date, days, rows, review, token, staffFilter) {
   const notes = review.map(x=>`<tr><td>${esc(x.client_ref)}</td><td>${esc(x.kind)}</td><td>${esc(x.quoted_sar)}</td><td><form method="post"><input type="hidden" name="token" value="${token}"><input type="hidden" name="id" value="${esc(x.event_key)}"><input aria-label="date" required type="date" name="date" value="${esc(x.visit_date)}"><input aria-label="time" required type="time" name="time" value="${esc(x.visit_time?.slice(0,5))}"><input placeholder="Therapist" required maxlength="60" name="therapist"><input aria-label="quote" type="number" min="0" max="9999" step=".01" name="quote" value="${esc(x.quoted_sar)}"><select name="status"><option>confirmed</option><option>cancelled</option></select><select name="payment"><option>pending</option><option>deposit_verified</option><option>paid_verified</option></select><button>Save / correct</button></form></td></tr>`).join("");
-  return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Revive coordinator schedule</title><style>body{font:16px system-ui;margin:24px;color:#291a35}td,th{padding:8px;text-align:left;border-bottom:1px solid #ddd}section{overflow-x:auto}input,select,button{font:inherit}</style><h1>Revive coordinator schedule</h1><a href="/revive/dialogue">Dialogue review</a><p>Saudi time. Confirm and reconcile in WhatsApp. This is not an availability calendar.</p><form><input type="date" name="date" value="${date}"><select name="days"><option value="1">Day</option><option value="7" ${days===7?"selected":""}>Week</option></select><button>View</button></form><section><h2>Coordinator-approved entries</h2><table><tr><th>Date</th><th>Time</th><th>Therapist</th><th>Status</th><th>Quote (SAR)</th><th>Payment</th></tr>${cells}</table></section><section><h2>Needs review · latest</h2><table><tr><th>Client reference</th><th>Type</th><th>Quote (SAR)</th><th>Proposed time</th></tr>${notes}</table></section>`;
+  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a>${scheduleGrid(date,days,rows,staffFilter)}<section class="review"><h2>Needs review · latest</h2><table><thead><tr><th>Client reference</th><th>Type</th><th>Quote (SAR)</th><th>Proposed time</th></tr></thead><tbody>${notes}</tbody></table></section>`;
 }
 export function makeStore(base,key) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(base) || !key) throw Error("database configuration missing");
@@ -133,10 +175,10 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         const days=url.searchParams.get("days")==="7"?7:1;
         const until=new Date(+parsed+days*86400000).toISOString().slice(0,10);
         const [rows,review] = await Promise.all([
-          store("revive_silent_schedule",`?select=visit_date,visit_time,therapist,status,quoted_sar,payment_state&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`),
+          store("revive_silent_schedule",`?select=visit_date,visit_time,therapist,status,quoted_sar,payment_state,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`),
           store("revive_silent_events","?select=event_key,client_ref,kind,quoted_sar,visit_date,visit_time&kind=in.(confirmation_candidate,quote_review,schedule_review,media_review)&order=occurred_at.desc&limit=30")
         ]);
-        return send(200,page(date,days,rows,review,token),"text/html; charset=utf-8");
+        return send(200,page(date,days,rows,review,token,staffKey(url.searchParams.get('therapist'))),"text/html; charset=utf-8");
       }
       // The legacy provider route and everything else are inactive.
       return send(404);
