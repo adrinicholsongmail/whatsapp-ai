@@ -28,20 +28,67 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",
 const heading = '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">';
 const dateOk = s => /^20\d\d-\d\d-\d\d$/.test(s) && Number.isFinite(Date.parse(s)) && new Date(s).toISOString().slice(0,10)===s;
 
-const startingSlots = ["17:30","19:00","20:30","22:00"];
+const startingSlots = ["12:00","13:00","14:00","15:00","16:00","17:30","19:00","20:30","22:00"];
+const payLabels=Object.freeze({pending:"Payment pending",deposit_verified:"Deposit verified",paid_verified:"Paid verified"});
+const detailFields=[
+  ["phone","Client phone","tel",18],["district","Neighborhood","text",80],["location","Address or Maps pin","text",500],
+  ["service","Service","text",100],["duration","Duration (minutes)","number",3],["notes","Booking notes","text",400]
+];
+const mins=t=>Number(t?.slice(0,2))*60+Number(t?.slice(3,5));
+function detailsFields(d) {
+  return detailFields.map(([k,label,type,max])=>'<label>'+label+' <input name="'+k+'" type="'+type+'" maxlength="'+max+'" value="'+esc(d?.[k])+'"'+(k==="duration"?' min="15" max="360" step="1"':'')+'></label>').join("");
+}
+function readDetails(f) {
+  const detail={};
+  for(const [k,, ,max] of detailFields){
+    if(!f.has(k)) continue;
+    const v=(f.get(k)??"").trim();
+    if(v.length>max) return null;
+    if(k==="phone"&&v){
+      const phone=v.replace(/[ ()-]/g,"");
+      if(!/^\+?\d{8,15}$/.test(phone)) return null;
+      detail[k]=phone; continue;
+    }
+    if(k==="duration"&&v){
+      if(!/^\d{2,3}$/.test(v)||+v<15||+v>360) return null;
+      detail[k]=+v; continue;
+    }
+    detail[k]=v||null;
+  }
+  return detail;
+}
+function locationHtml(v){
+  if(!v) return "";
+  try {
+    const u=new URL(v);
+    const ok=u.protocol==="https:"&&!u.username&&!u.password&&
+      ((["www.google.com","google.com"].includes(u.hostname)&&/^\/maps(?:\/|$)/.test(u.pathname))||u.hostname==="maps.app.goo.gl"||u.hostname==="maps.google.com");
+    if(ok) return '<a href="'+esc(u.href)+'" target="_blank" rel="noopener noreferrer">Open Maps pin</a>';
+  } catch {}
+  return esc(v);
+}
+function bookingForm({event_key,visit_date,visit_time,therapist,quoted_sar,status,payment_state,booking_details},token) {
+  return '<form method="post" action="/revive/schedule"><input type="hidden" name="token" value="'+token+'"><input type="hidden" name="id" value="'+esc(event_key)+'">'+
+    '<label>Date <input required type="date" name="date" value="'+esc(visit_date)+'"></label><label>Time <input required type="time" name="time" value="'+esc(visit_time?.slice(0,5))+'"></label>'+
+    '<label>Therapist <select required name="therapist"><option value="">Choose therapist</option>'+[...new Set([...roster,therapist].filter(Boolean))].map(v=>'<option'+(v===therapist?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>'+
+    '<label>Quote (SAR) <input type="number" min="0" max="9999.99" step=".01" name="quote" value="'+esc(quoted_sar)+'"></label>'+
+    '<label>Booking <select name="status"><option value="confirmed">Confirmed</option><option value="cancelled"'+(status==="cancelled"?' selected':'')+'>Cancelled</option></select></label>'+
+    '<label>Payment <select name="payment">'+Object.entries(payLabels).map(([k,v])=>'<option value="'+k+'"'+(k===payment_state?' selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
+    detailsFields(booking_details)+'<button>Save booking</button></form>';
+}
 const roster = ["Daisy","James","Jenalyn","Sandra"];
 const staffKey = name => {
   const n = String(name ?? "").trim().toLowerCase();
   return n === "sandray" ? "sandra" : n;
 };
-function scheduleGrid(date, days, rows, staffFilter) {
+function scheduleGrid(date, days, rows, staffFilter, token, demo) {
   const staff=new Map(roster.map(n=>[staffKey(n),n]));
   for(const r of rows) if(r.therapist && !staff.has(staffKey(r.therapist))) staff.set(staffKey(r.therapist),r.therapist);
   const selected=staff.has(staffFilter) ? staffFilter : "";
   const visible=[...staff].filter(([k])=>!selected||k===selected);
   const options=[...staff].map(([k,n])=>'<option value="'+esc(k)+'"'+(k===selected?' selected':'')+'>'+esc(n)+'</option>').join("");
   const dateAt = n=>new Date(Date.parse(date)+n*86400000).toISOString().slice(0,10);
-  const link = d=>'?'+new URLSearchParams({date:d,days:String(days),therapist:selected});
+  const link = d=>'?'+new URLSearchParams({date:d,days:String(days),therapist:selected,...(demo?{preview:"1"}:{})});
   const slices=Array.from({length:days},(_,i)=>{
     const d=dateAt(i);
     const list=rows.filter(r=>r.visit_date===d);
@@ -50,29 +97,39 @@ function scheduleGrid(date, days, rows, staffFilter) {
     const headings=visible.map(([,name])=>'<th scope="col">'+esc(name)+'</th>').join("");
     const cells=times.map(t=>'<tr><th scope="row">'+esc(t)+'</th>'+visible.map(([k])=>{
       const bookings=list.filter(r=>staffKey(r.therapist)===k&&r.visit_time?.slice(0,5)===t);
-      if(!bookings.length) return '<td class="unknown">Check availability</td>';
-      const conflicts=bookings.filter(r=>r.status==="confirmed").length>1;
+      const others=list.filter(r=>staffKey(r.therapist)===k&&r.status==="confirmed");
+      const blocked=others.some(r=>r.booking_details?.duration&& mins(r.visit_time)<mins(t)&&
+        mins(r.visit_time)+r.booking_details.duration+30>mins(t));
+      if(!bookings.length) return blocked?'<td class="buffer">Session / buffer</td>':'<td class="unknown">Check availability</td>';
+      const conflicts=bookings.filter(r=>r.status==="confirmed").length>1 || (blocked&&bookings.some(r=>r.status==="confirmed"));
       const cards=bookings.map(r=>{
         const label=r.status==="confirmed"?"Booked":"Cancelled";
         const status=r.status==="confirmed"?"booked":"cancelled";
-        const payment={pending:"Payment pending",deposit_verified:"Deposit verified",paid_verified:"Paid verified"}[r.payment_state]??"";
+        const d=r.booking_details??{};
+        const payment=payLabels[r.payment_state]??"Not recorded";
         const shortRef=r.revive_silent_events?.client_ref?.slice(0,8);
-        const note=[shortRef?"Ref "+shortRef:"",r.quoted_sar==null?"":String(r.quoted_sar)+" SAR",payment].filter(Boolean).join(" · ");
-        return '<div class="card '+status+'"><strong>'+label+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+'</div>';
+        const digits=d.phone?.replace(/\D/g,"").slice(-4);
+        const note=[d.district,digits?"•••• "+digits:shortRef?"Ref "+shortRef:""].filter(Boolean).join(" · ");
+        const lines=[["Phone",d.phone],["Neighborhood",d.district],["Location",locationHtml(d.location),true],["Service",d.service],["Duration",d.duration?d.duration+" min":""],
+          ["Quoted price",r.quoted_sar==null?"":String(r.quoted_sar)+" SAR"],["Payment",payment],["Notes",d.notes]];
+        return '<details class="card '+status+'"><summary><strong>'+label+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+
+          '</summary><dl>'+lines.map(([k,v,html])=>'<dt>'+k+'</dt><dd>'+(v?(html?v:esc(v)):'Not recorded')+'</dd>').join("")+
+          '</dl>'+(!demo?'<details class="edit"><summary>Edit booking</summary>'+bookingForm(r,token)+'</details>':'')+'</details>';
       }).join("");
       return '<td>'+ (conflicts?'<strong class="conflict">Double-booked start</strong>':'')+cards+'</td>';
     }).join("")+'</tr>').join("");
     return '<section class="day"><h2>'+esc(pretty)+'</h2><div class="table-wrap"><table class="grid"><thead><tr><th scope="col">Time</th>'+headings+'</tr></thead><tbody>'+cells+'</tbody></table></div></section>';
   }).join("");
-  return '<form class="filters" method="get"><label>Date <input type="date" name="date" value="'+esc(date)+'"></label><label>View <select name="days"><option value="1">Day</option><option value="7"'+(days===7?' selected':'')+'>Week</option></select></label><label>Therapist <select name="therapist"><option value="">All therapists</option>'+options+'</select></label><button>View</button></form>'+
+  return '<form class="filters" method="get"><label>Date <input type="date" name="date" value="'+esc(date)+'"></label><label>View <select name="days"><option value="1">Day</option><option value="7"'+(days===7?' selected':'')+'>Week</option></select></label><label>Therapist <select name="therapist"><option value="">All therapists</option>'+options+'</select></label>'+(demo?'<input type="hidden" name="preview" value="1">':'')+'<button>View</button></form>'+
     '<nav class="links" aria-label="Calendar navigation"><a href="'+esc(link(dateAt(-days)))+'">Previous</a><a href="'+esc(link(calendarDate()))+'">Today</a><a href="'+esc(link(dateAt(days)))+'">Next</a></nav>'+
     '<p class="legend"><span class="booked">Booked</span> <span class="cancelled">Cancelled</span> <span class="unknown">Check availability</span></p>'+
-    '<p class="hint">Saudi time · Start times only. Blank booking records don’t prove a therapist is free. Check shifts, session lengths and travel before filling a slot.</p>'+slices;
+    '<p class="hint">Saudi time · Core slots and confirmed starts. The calendar shows a 30-minute buffer after recorded sessions; check the therapist’s shift and driver travel before offering a gap.</p>'+slices;
 }
 
-function page(date, days, rows, review, token, staffFilter) {
-  const notes = review.map(x=>`<tr><td>${esc(x.client_ref)}</td><td>${esc(x.kind)}</td><td>${esc(x.quoted_sar)}</td><td><form method="post"><input type="hidden" name="token" value="${token}"><input type="hidden" name="id" value="${esc(x.event_key)}"><input aria-label="date" required type="date" name="date" value="${esc(x.visit_date)}"><input aria-label="time" required type="time" name="time" value="${esc(x.visit_time?.slice(0,5))}"><input placeholder="Therapist" required maxlength="60" name="therapist"><input aria-label="quote" type="number" min="0" max="9999" step=".01" name="quote" value="${esc(x.quoted_sar)}"><select name="status"><option>confirmed</option><option>cancelled</option></select><select name="payment"><option>pending</option><option>deposit_verified</option><option>paid_verified</option></select><button>Save / correct</button></form></td></tr>`).join("");
-  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a>${scheduleGrid(date,days,rows,staffFilter)}<section class="review"><h2>Needs review · latest</h2><table><thead><tr><th>Client reference</th><th>Type</th><th>Quote (SAR)</th><th>Proposed time</th></tr></thead><tbody>${notes}</tbody></table></section>`;
+function page(date, days, rows, review, token, staffFilter, demo) {
+  const known=new Set(rows.map(r=>r.event_key));
+  const notes = review.filter(x=>!known.has(x.event_key)).map(x=>'<tr><td>'+esc(x.client_ref)+'</td><td>'+esc(x.kind)+'</td><td>'+esc(x.quoted_sar)+'</td><td>'+bookingForm(x,token)+'</td></tr>').join("");
+  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.buffer{background:#e8e6ec;color:#473d52;font-size:.86rem}.card summary{cursor:pointer}.card dl{margin:.5rem 0;font-size:.86rem}.card dt{font-weight:650}.card dd{margin:0 0 .35rem;overflow-wrap:anywhere}.edit form,.review form{max-width:900px}.edit label,.review label{display:grid;gap:2px;font-size:.78rem}.edit input,.review input{max-width:190px}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a> · <a href="${demo?'/revive/schedule':'/revive/schedule?preview=1'}">${demo?'Back to live bookings':'See sample bookings'}</a>${demo?'<p><strong>Sample data only. Nothing here is saved.</strong></p>':''}${scheduleGrid(date,days,rows,staffFilter,token,demo)}${demo?'':'<section class="review"><h2>Needs review · latest</h2><table><thead><tr><th>Client reference</th><th>Type</th><th>Quote (SAR)</th><th>Proposed booking</th></tr></thead><tbody>'+notes+'</tbody></table></section>'}`;
 }
 export function makeStore(base,key) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(base) || !key) throw Error("database configuration missing");
@@ -144,7 +201,10 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
                !["confirmed","cancelled"].includes(status) || !["pending","deposit_verified","paid_verified"].includes(payment) ||
                (q && !/^\d{1,4}(?:\.\d{1,2})?$/.test(q))) return send(400);
             table="revive_silent_schedule";conflict="event_key";
-            data={event_key:id,visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,updated_at:new Date().toISOString()};
+            const details=readDetails(f);
+            if(!details) return send(400);
+            const [prior]=await store("revive_silent_schedule",`?select=booking_details&event_key=eq.${id}&limit=1`);
+            data={event_key:id,visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,booking_details:{...prior?.booking_details,...details},updated_at:new Date().toISOString()};
           }
           await store(table,"?on_conflict="+conflict,{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(data)});
           return redirect(url.pathname);
@@ -174,11 +234,17 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         if (!Number.isFinite(+parsed) || parsed.toISOString().slice(0,10)!==date) return send(400);
         const days=url.searchParams.get("days")==="7"?7:1;
         const until=new Date(+parsed+days*86400000).toISOString().slice(0,10);
+        const demo=url.searchParams.get("preview")==="1";
+        if(demo) {
+          const example=(therapist,visit_time,district,service,duration,status="confirmed")=>({visit_date:date,visit_time,therapist,status,quoted_sar:200,payment_state:"pending",
+            booking_details:{phone:"+00000001942",district,service,duration,location:"Example address only",notes:"Fictional booking for preview."}});
+          return send(200,page(date,days,[example("James","17:30","Jalmuda","Deep tissue",60),example("Daisy","19:00","Jubail Balad","Relaxation",90),example("Jenalyn","20:30","Jubail Industrial","Hot stones",60,"cancelled")],[],token,staffKey(url.searchParams.get("therapist")),true),"text/html; charset=utf-8");
+        }
         const [rows,review] = await Promise.all([
-          store("revive_silent_schedule",`?select=visit_date,visit_time,therapist,status,quoted_sar,payment_state,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`),
-          store("revive_silent_events","?select=event_key,client_ref,kind,quoted_sar,visit_date,visit_time&kind=in.(confirmation_candidate,quote_review,schedule_review,media_review)&order=occurred_at.desc&limit=30")
+          store("revive_silent_schedule",`?select=event_key,visit_date,visit_time,therapist,status,quoted_sar,payment_state,booking_details,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`),
+          store("revive_silent_events","?select=event_key,client_ref,kind,quoted_sar,visit_date,visit_time,booking_details&kind=in.(confirmation_candidate,schedule_review)&order=occurred_at.desc&limit=30")
         ]);
-        return send(200,page(date,days,rows,review,token,staffKey(url.searchParams.get('therapist'))),"text/html; charset=utf-8");
+        return send(200,page(date,days,rows,review,token,staffKey(url.searchParams.get('therapist')),false),"text/html; charset=utf-8");
       }
       // The legacy provider route and everything else are inactive.
       return send(404);

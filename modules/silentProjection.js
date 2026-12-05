@@ -37,7 +37,24 @@ export function project(event,key,connection) {
     if (confirmed && !cancelled && !changed && isoDate(dateMatches[0]) && dateMatches.length === 1 && times.length === 1) kind = "confirmation_candidate";
     if (kind === "staff_activity" && quotes.length) kind = "quote_review";
   }
+  // Only retain operational fields from a staff confirmation, not the transcript or any receipt.
+  const booking = {};
+  if (kind === "confirmation_candidate") {
+    booking.phone = "+"+digits;
+    for (const [k, pattern, max] of [
+      ["district",/^(?:neighbou?rhood|district|الحي)\s*[:：]\s*(.+)$/im,80],
+      ["service",/^(?:service|الخدمة|نوع المساج)\s*[:：]\s*(.+)$/im,100],
+      ["location",/^(?:location|address|الموقع|العنوان)\s*[:：]\s*(.+)$/im,500],
+    ]) {
+      const matches=[...copy.matchAll(new RegExp(pattern.source,pattern.flags+"g"))];
+      const v=matches.length===1?matches[0][1].trim():"";
+      if(v&&v.length<=max) booking[k]=v;
+    }
+    const durations=[...copy.matchAll(/^(?:duration|المدة|مدة الجلسة)\s*[:：]\s*(\d{2,3})\s*(?:min(?:utes?)?|دقيقة|دقائق)?\s*$/gim)];
+    if(durations.length===1&&+durations[0][1]>=15&&+durations[0][1]<=360) booking.duration=+durations[0][1];
+  }
   return { event_key:tag(key,"event",String(rawId)), client_ref:tag(key,"client",digits).slice(0,20), occurred_at:time.toISOString(),
+    ...(kind==="confirmation_candidate"?{booking_details:booking}:{}),
     direction:staff?"staff":"customer", kind, media_type:m.type, quoted_sar:quoted,
     ...(inbound && m.type==="text" ? faqIntent(copy) ?? {} : {}),
     staff_example:staff && m.type==="text" ? safeStaffExample(copy) : null,
