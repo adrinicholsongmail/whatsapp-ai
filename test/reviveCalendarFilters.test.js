@@ -1,0 +1,35 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {createServer} from "node:http";
+import {createHash} from "node:crypto";
+import {runInNewContext} from "node:vm";
+import {makeHandler} from "../modules/silentServer.js";
+
+test("the calendar applies one filter selection without submitting a booking edit",async t=>{
+ const password="synthetic-calendar-filter-password";
+ const handler=makeHandler({secret:"fixture",connection:"test",identityKey:"fixture",cutoff:"2026-12-04T00:00:00Z",dashboardPassword:password,store:async()=>[]});
+ const srv=createServer(handler);
+ await new Promise(resolve=>srv.listen(0,"127.0.0.1",resolve));t.after(()=>srv.close());
+ const url="http://127.0.0.1:"+srv.address().port+"/revive/schedule";
+ const r=await fetch(url+"?date=2026-12-06&days=7&therapist=daisy",{headers:{authorization:"Basic "+Buffer.from("coordinator:"+password).toString("base64")}});
+ assert.equal(r.status,200);
+ const html=await r.text();
+ assert.match(html,/id="calendar-filters"/);
+ assert.match(html,/<option value="7" selected>Week/);
+ assert.match(html,/<option value="daisy" selected>Daisy/);
+ const js=html.match(/<script>([^]*?)<\/script>/)[1];
+ const hash=createHash("sha256").update(js).digest("base64");
+ assert.ok(r.headers.get("Content-Security-Policy").includes("script-src 'sha256-"+hash+"'"));
+ const button={hidden:false};let handlerFn;let applies=0;
+ const form={checkValidity:()=>true,querySelector:()=>button,requestSubmit:()=>applies++,addEventListener:(name,cb)=>{assert.equal(name,"change");handlerFn=cb;}};
+ runInNewContext(js,{document:{getElementById:id=>id==="calendar-filters"?form:null}});
+ assert.equal(button.hidden,true);
+ handlerFn({target:{name:"days",value:"7"}});
+ handlerFn({target:{name:"therapist",value:"daisy"}});
+ handlerFn({target:{name:"therapist",value:""}});
+ handlerFn({target:{name:"date",value:"2026-12-07"}});
+ assert.equal(applies,4);
+ handlerFn({target:{name:"date",value:"0002-01-01"}});
+ handlerFn({target:{name:"service",value:"Deep tissue"}});
+ assert.equal(applies,4);
+});
