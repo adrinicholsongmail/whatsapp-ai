@@ -10,8 +10,8 @@ function isoDate(v) {
 const arNorm=s=>s.normalize("NFKC").replace(/[\u064b-\u065f\u0670ـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه");
 const monthKeys=["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
 const therapistNames = Object.freeze({
-  james:"James","جيمس":"James",daisy:"Daisy","ديزي":"Daisy",jennalyn:"Jenalyn",jenny:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn",
-  sandra:"Sandra",sandray:"Sandra",sandry:"Sandra",sandre:"Sandra","ساندرا":"Sandra","ساندري":"Sandra"
+  james:"James","جيمس":"James","جيمز":"James",daisy:"Daisy",daisey:"Daisy",dazy:"Daisy","ديزي":"Daisy","دايزي":"Daisy","داييسي":"Daisy",jennalyn:"Jenalyn",jenny:"Jenalyn",jen:"Jenalyn",jeanie:"Jenalyn",jeannie:"Jenalyn",jennie:"Jenalyn",genie:"Jenalyn",janelle:"Jenalyn",jenelyn:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn","جني":"Jenalyn","جينلين":"Jenalyn","جنالين":"Jenalyn","جينيلين":"Jenalyn","جينيلن":"Jenalyn","جانيلين":"Jenalyn",
+  sandra:"Sandra",sandray:"Sandra",sandry:"Sandra",sandre:"Sandra",sander:"Sandra","ساندرا":"Sandra","ساندري":"Sandra","ساندر":"Sandra","ساندريه":"Sandra"
 });
 const weekdayKeys=["الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه","السبت"];
 function field(copy, labels) {
@@ -69,24 +69,24 @@ function localBookingTime(value, friday) {
 
 const phoneDigits = x => String(x??"").trim().replace(/^whatsapp:/i,"").replace(/[\s()+-]/g,"");
 function knownTherapist(value) {
-  const word=arNorm(value).toLowerCase().trim();
+  const word=arNorm(value).toLowerCase().replace(/[*_]/g,"").trim().replace(/^(?:الاخصائيه?|المعالجه?|therapist)\s+/u,"").replace(/[.!،]+$/u,"").trim();
   return Object.hasOwn(therapistNames,word)?therapistNames[word]:null;
 }
 function bookingClue(copy,staff,occurred) {
-  const txt=arNorm(copy).toLowerCase().trim().replace(/[.!،؟?]+$/,"").trim();
+  const txt=arNorm(normalize(copy)).toLowerCase().replace(/[*_]/g,"").trim().replace(/[.!،؟?]+$/,"").trim();
   const uncertain=/\b(?:if|maybe|not|but|instead|was|might)\b|غير متاح|مو متاح|مش متاح|كانت|او\s|لو\s|ممكن\s|ما (?:هي |هو )?متاح/;
   if (staff) {
     if (/^(?:لا|no)[\s،,!]*$|\b(?:not available|unavailable|cancelled|canceled|rescheduled|(?:can'?t|cannot) (?:make|do))\b|غير متاح|(?:مو|مش|ما (?:هي |هو )?)(?:\s*)(?:متاح|فاضي)|ما (?:تقدر|يقدر)|اعتذر|الغاء/.test(txt)) return {type:"stop"};
     if (!txt||/[؟?]/.test(copy)||uncertain.test(txt)) return null;
-    const assigned=txt.match(/^(?:you(?:'ll| will) (?:have|receive|be seen by)|your therapist (?:will be|is)|we(?:'ve| have) assigned|بيجيك|بتجيك|راح تجيك|راح يجيك|حجزناك مع|تم الحجز مع|موعدك مع|الاخصائيه بتكون|الاخصائي بيكون)\s+([\p{L}]+)$/u);
-    const available=txt.match(/^(?:(?:yes|ايه|ايوه|ايوا|نعم|تمام)[،,\s]+)?([\p{L}]+)\s+(?:is available|متاحه?|فاضيه?)$/u);
+    const assigned=txt.match(/^(?:you(?:'ll| will) (?:have|receive|be seen by)|your therapist (?:will be|is)|we(?:'ve| have) assigned|بيجيك|بتجيك|بتجيكم|راح تجيك|راح يجيك|حجزناك مع|تم الحجز مع|حجزك مع|موعدك مع|جلستك مع|الجلسه مع|الاخصائيه بتكون|الاخصائي بيكون|بتكون معك|بيكون معك)\s+((?:(?:الاخصائيه?|المعالجه?)\s+)?[\p{L}]+)$/u);
+    const available=txt.match(/^(?:(?:yes|ايه|ايوه|ايوا|نعم|تمام)[،,\s]+)?((?:(?:الاخصائيه?|المعالجه?)\s+)?[\p{L}]+)\s+(?:is available|متاحه?|فاضيه?)$/u);
     const named=knownTherapist(assigned?.[1]??available?.[1]??"");
     if(named) return {type:assigned?"assigned":"available",therapist:named};
     if (/^(?:(?:yes|ok(?:ay)?|sure|ايه|ايوه|ايوا|نعم|تمام|اوكي|ابشري?|اوك)(?:[،,\s]+(?:(?:she|he)(?:'s| is) available|متاحه?|فاضيه?))?(?:\s*👍[🏻-🏿]?)?|(?:she|he)(?:'s| is) available|متاحه?|فاضيه?|👍[🏻-🏿]?)$/u.test(txt)) return {type:"ack"};
     return null;
   }
   if(!txt||uncertain.test(txt)) return null;
-  const head=txt.match(/^(?:(?:i (?:want|choose|would like)|(?:can i (?:book|get|have)|i would like to book)(?: with)?|is|ابغى|ابي|ابغا|اختار|عندكم|هل)\s+)?([\p{L}]+)(.*)$/u);
+  const head=txt.match(/^(?:(?:i (?:want|choose|would like)|(?:can i (?:book|get|have)|i would like to book)(?: with)?|is|ابغى|ابي|ابغا|ابغي|اختار|عندكم|هل|ممكن احجز مع|اقدر احجز مع|اقدر مع)\s+)?(?:(?:مع|عند)\s+)?((?:(?:الاخصائيه?|المعالجه?)\s+)?[\p{L}]+)(.*)$/u);
   const therapist=knownTherapist(head?.[1]??"");
   if(!therapist) return null;
   const tail=(head?.[2]??"").trim().replace(/^(?:available|متاحه?|فاضيه?)(?:\s+|$)/,"");
@@ -296,8 +296,14 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
     if (/\b(?:not available|unavailable)\b|غير متاح|مو\s+متاح|مش\s+متاح|ما\s+(?:هي\s+|هو\s+)?متاح/.test(arNorm(copy).toLowerCase())) booking.assignment_blocked=true;
     booking.phone = "+"+digits;
     const therapist=field(copy,["الاخصائي","الاخصائيه","المعالج","المعالجه","اسم الاخصائي","اسم الاخصائيه","therapist","assigned therapist"]);
-    const known=knownTherapist(therapist);
-    if(known) booking.therapist=known;
+    // Only use explicit assignment language on confirmation lines, not name mentions or availability.
+    const named=[...new Set([knownTherapist(therapist),...operative.split(/\r?\n/).map(line=>{
+      const clue=bookingClue(line,true,time);
+      return clue?.type==="assigned"?clue.therapist:null;
+    })].filter(Boolean))];
+    const known=named.length===1?named[0]:null;
+    if(known && !booking.assignment_blocked) booking.therapist=known;
+    if(named.length>1) booking.assignment_blocked=true;
     for (const [k, pattern, max] of [
       ["district",/^(?:neighbou?rhood|district|الحي)\s*[:：]\s*(.+)$/im,80],
       ["service",/^(?:service|الخدمة|نوع المساج)\s*[:：]\s*(.+)$/im,100],
