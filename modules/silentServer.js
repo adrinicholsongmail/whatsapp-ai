@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { project } from "./silentProjection.js";
+import { pinReference,project } from "./silentProjection.js";
 import { proposedReply } from "./silentFaq.js";
 
 function equal(a,b) {
@@ -219,6 +219,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             const slotChanged=prior.visit_date!==date||prior.visit_time.slice(0,5)!==time;
             const next={...prior.booking_details,...details};
             if(prior.therapist!==therapist) {next.assignment_source="manual";next.assignment_note=null;delete next.driver_crosscheck;}
+            if(details.location!==undefined&&details.location!==prior.booking_details?.location){ const pin=pinReference(details.location,identityKey);if(pin)next.pin_ref=pin;else delete next.pin_ref;delete next.driver_crosscheck; }
             if(slotChanged){ next.manual_slot_at=now;next.reschedule_note=null;delete next.driver_crosscheck; }
             const patched=await store("revive_silent_schedule","?event_key=eq."+id+"&updated_at=eq."+encodeURIComponent(version)+"&select=event_key",{
               method:"PATCH",headers:{Prefer:"return=representation"},

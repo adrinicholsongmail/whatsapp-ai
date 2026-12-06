@@ -29,6 +29,21 @@ test("structured evidence distinguishes requested, accepted, explicit, negated a
   assert.equal(session("staff","+966500000400",final("15:00")+"\nClient phone: 0500000100",5).kind,"staff_activity");
   assert.equal(session("staff",driver,notice("15:00"),5).booking_details.dispatch_clue.role,"driver");
 });
+test("dispatch batches parse shorthand without retaining customer contact or pin",()=>{
+  const pin="https://maps.app.goo.gl/Synthetic234";
+  const data=session("staff",daisy,"Tomorrow\n0500000100\n@920pm\n60 min therapeutic\n🔴\n0500000144\n@315pm\n75 min hot stone",14);
+  assert.equal(data.booking_details.dispatch_entries.length,2);
+  assert.equal(data.booking_details.dispatch_entries[0].date,"2026-12-07");
+  assert.equal(data.booking_details.dispatch_entries[0].time,"21:20");
+  assert.equal(data.booking_details.dispatch_entries[1].time,"15:15");
+  assert.equal(data.booking_details.dispatch_entries[0].client_ref,session("customer",customer,"test",15).client_ref);
+  assert.ok(!JSON.stringify(data).includes("0500000100"));
+  const driverData=session("staff",driver,"Tomorrow\nLocation: "+pin+"\nJenny\n@830pm\n60 min",15);
+  assert.equal(driverData.booking_details.dispatch_entries[0].role,"driver");
+  assert.equal(driverData.booking_details.dispatch_entries[0].therapist,"Jenalyn");
+  assert.ok(!JSON.stringify(driverData).includes(pin));
+  assert.equal(session("staff","+966500000499","0500000100\n@920pm\n60 min",17).booking_details,undefined);
+});
 test("production SQL: confirmation, exact matching, late dispatch, conflict, overlap and no duplicates",{skip:!process.env.REVIVE_TEST_PGLITE},async()=>{
   const {PGlite}=await import(process.env.REVIVE_TEST_PGLITE);
   const db=new PGlite();
@@ -36,7 +51,7 @@ test("production SQL: confirmation, exact matching, late dispatch, conflict, ove
     await db.exec("create role anon; create role authenticated; create role service_role;");
     await db.exec(fs.readFileSync(new URL("../migrations/20261204_revive_silent_observer.sql",import.meta.url),"utf8"));
     await db.exec("alter table revive_silent_events add column booking_details jsonb; alter table revive_silent_schedule add column booking_details jsonb;");
-    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql","20261206_revive_contextual_ack.sql","20261206_revive_confirmed_reschedule.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql","20261206_revive_contextual_ack.sql","20261206_revive_confirmed_reschedule.sql","20261206_revive_dispatch_batch.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
     const write=(role,recipient,copy,minute)=>{
       const row=session(role,recipient,copy,minute);
       const k=Object.keys(row);
@@ -141,6 +156,20 @@ test("production SQL: confirmation, exact matching, late dispatch, conflict, ove
     await write("staff",c9,"Your appointment has been rescheduled.\nOld date: "+date+"\nOld time: 20:15\nNew date: "+date+"\nNew time: 20:45",56);
     assert.equal((await person("20:15")).length,0);
     assert.equal((await person("20:45")).length,1);
+
+    const pin="https://maps.app.goo.gl/Synthetic221";
+    const pin2="https://maps.app.goo.gl/Synthetic222";
+    await write("staff",daisy,"0500000141\n@4:45pm\n60 min therapeutic\n0500000142\n@5:15pm\n75 min hotstone",57);
+    await write("staff",driver,"location: "+pin+"\nDaisy @4:45pm\n60 min\n🔴\nlocation: "+pin2+"\nDaisy @5:15pm\n75 min",58);
+    assert.equal((await person("16:45")).length,0);
+    await write("staff","+966500000141",final("16:45")+"\nLocation: "+pin,59);
+    assert.equal((await person("16:45"))[0].therapist,"Daisy");
+    assert.equal((await person("16:45"))[0].booking_details.driver_crosscheck,true);
+    await write("staff","+966500000142",final("17:15")+"\nLocation: "+pin2,59);
+    assert.equal((await person("17:15"))[0].therapist,"Daisy");
+    assert.equal((await person("17:15"))[0].booking_details.driver_crosscheck,true);
+    await write("staff","+966500000144",final("17:40")+"\nLocation: "+pin,59);
+    assert.equal((await person("17:40"))[0].therapist,"Unassigned");
   } finally { await db.close(); }
 });
 test("calendar lets authorized staff reassign, change the slot and change the service without sending",async t=>{

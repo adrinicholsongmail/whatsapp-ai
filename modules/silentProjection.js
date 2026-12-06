@@ -83,6 +83,61 @@ function bookingClue(copy,staff,occurred) {
   return {type:"requested",therapist,...(visitTime?{time:visitTime}:{}),...(localDay?{date:localDay}:{})};
 }
 
+
+function knownMapsPin(value) {
+  const matches=[...String(value??"").matchAll(/https:\/\/[^\s<>]+/gi)];
+  if(matches.length!==1) return null;
+  try {
+    const u=new URL(matches[0][0].replace(/[.,)]+$/,""));
+    if(u.username||u.password||u.port) return null;
+    if(u.hostname==="maps.app.goo.gl"&&/^\/[a-z0-9_-]{6,}\/?$/i.test(u.pathname))return u.hostname+u.pathname.replace(/\/$/,"");
+    if(["maps.google.com","www.google.com","google.com"].includes(u.hostname)&&/^\/maps\/(?:place\/|@)/i.test(u.pathname))return u.hostname+u.pathname+u.search;
+  }catch{}
+  return null;
+}
+export function pinReference(value,key){
+  const pin=knownMapsPin(value);
+  return pin&&key?tag(key,"pin",pin):null;
+}
+function dispatchBatch(copy,role,therapist,occurred,key,recipient) {
+  if (!role || !copy) return [];
+  const txt=arNorm(copy).replace(/\b([ap])\.m\./gi,(_m,a)=>a+"m");
+  const headings=[...txt.matchAll(/^\s*(today|tomorrow|اليوم|بكره|بكرا|20\d{2}-\d\d-\d\d)\s*[:.!]?\s*$/gmi)];
+  if(headings.length>1||/(?:^|\s)(?:next week|tomorrow|بكره|بكرا)(?:\s|$)/i.test(txt)&&!headings.length) return [];
+  const heading=headings[0]?.[1]?.toLowerCase();
+  const offset=heading&&/^(?:tomorrow|بكره|بكرا)$/.test(heading)?1:0;
+  const day=isoDate(heading)??new Date(+occurred+(3+offset*24)*3600000).toISOString().slice(0,10);
+  const captured=+occurred;
+  const friday=new Date(day+"T12:00:00Z").getUTCDay()===5;
+  const future=(x)=>{
+    const minutes=Date.parse(day+"T"+x+":00+03:00");
+    return Number.isFinite(minutes)&&minutes>=captured-5*60000&&minutes<captured+3*86400000;
+  };
+  const localPhone=s=>/^05\d{8}$/.test(s)?"966"+s.slice(1):s;
+  const noHeading=headings.length?txt.replace(headings[0][0],"\n"):txt;
+  const sections=role==="driver"
+    ?noHeading.split(/🔴|(?:\r?\n)(?=\s*(?:location\s*:\s*)?https:\/\/)/i)
+    :noHeading.split(/🔴|(?:\r?\n)(?=\s*(?:\+?9665\d{8}|05\d{8})\s*(?:\r?\n|$))/i);
+  const out=[];
+  for(const block of sections.slice(0,40)){
+    if(/\b(?:cancel(?:led)?|rescheduled|ignore|not confirmed|change(?:d)?)\b|الغاء|تاجيل|مو مؤكد/.test(block.toLowerCase()))continue;
+    const times=[...new Set([...block.matchAll(/(?:^|\s)(?:@|at\s+|for\s+)\s*(\d{1,2})(?::?([0-5]\d))?\s*(am|pm|م|ص)(?=$|[\s,.!؛])/gim)].map(([,h,m,a])=>localBookingTime(h+":"+ (m??"00")+" "+a,friday)).filter(Boolean))];
+    if(times.length!==1||!future(times[0]))continue;
+    const type={role,date:day,time:times[0]};
+    if(role==="therapist"){
+      const phones=[...new Set([...block.matchAll(/^\s*(\+?9665\d{8}|05\d{8})[ \t]*$/gm)].map(x=>localPhone(phoneDigits(x[1]))))];
+      if(phones.length!==1||phones[0]===recipient||!therapist)continue;
+      out.push({...type,therapist,client_ref:tag(key,"client",phones[0]).slice(0,20)});
+    }else{
+      const names=[...new Set([...block.matchAll(/[\p{L}]+/gu)].map(x=>knownTherapist(x[0])).filter(Boolean))];
+      const pin=knownMapsPin(block);
+      if(names.length!==1||!pin)continue;
+      out.push({...type,therapist:names[0],pin_ref:tag(key,"pin",pin)});
+    }
+  }
+  return out;
+}
+
 function rescheduleClue(copy,staff,occurred) {
   const txt=arNorm(copy).toLowerCase().trim().replace(/\b([ap])\.m\./g,"$1m");
   const first=txt.split(/\r?\n/)[0];
@@ -188,6 +243,10 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
       booking.dispatch_clue={role:dispatchRole,therapist:assignee,client_ref:tag(key,"client",customer).slice(0,20),date:bookedDate,time:bookedTime};
     }
   }
+  if(dispatchRecipient && dispatchRole && m.type==="text" && !booking.dispatch_clue) {
+    const entries=dispatchBatch(copy,dispatchRole,staffRecipients[0],time,key,digits);
+    if(entries.length) booking.dispatch_entries=entries;
+  }
   if (kind === "confirmation_candidate") {
     if (/\b(?:not available|unavailable)\b|غير متاح|مو\s+متاح|مش\s+متاح|ما\s+(?:هي\s+|هو\s+)?متاح/.test(arNorm(copy).toLowerCase())) booking.assignment_blocked=true;
     booking.phone = "+"+digits;
@@ -211,6 +270,8 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
     if(district&&district.length<=80&&!booking.district)booking.district=district;
     const addr=field(copy,["الموقع","العنوان","address","location"]);
     if(addr&&addr.length<=500&&!booking.location)booking.location=addr;
+    const pin=pinReference(booking.location,key);
+    if(pin) booking.pin_ref=pin;
     const durations=[...copy.matchAll(/^(?:duration|المدة|مدة الجلسة)\s*[:：]\s*(\d{2,3})\s*(?:min(?:utes?)?|دقيقة|دقائق)?\s*$/gim)];
     if(durations.length===1&&+durations[0][1]>=15&&+durations[0][1]<=360) booking.duration=+durations[0][1];
   }
