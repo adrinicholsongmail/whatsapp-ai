@@ -1,3 +1,4 @@
+import { reviewRow } from "./reviveReviewSample.js";
 import { createServer } from "node:http";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { pinReference,project } from "./silentProjection.js";
@@ -214,15 +215,16 @@ function page(date, days, rows, token, staffFilter, demo, lang="en") {
 export function makeStore(base,key) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(base) || !key) throw Error("database configuration missing");
   return async (table,query="",options={}) => {
+    const {timeoutMs=8000,...fetchOptions}=options;
     const r = await fetch(new URL("/rest/v1/"+table+query,base), {
-      ...options, redirect:"error", signal:AbortSignal.timeout(8000),
+      ...fetchOptions, redirect:"error", signal:AbortSignal.timeout(timeoutMs),
       headers:{apikey:key,authorization:"Bearer "+key,"content-type":"application/json",...options.headers}
     });
     if(!r.ok) throw Error("silent database unavailable");
     return r.status===204||options.method==="POST" ? null : r.json();
   };
 }
-export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile}) {
+export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile,reviewCaptureUntil=0}) {
   if (!secret || !connection || !identityKey || !Number.isFinite(Date.parse(cutoff))) throw Error("observer configuration missing");
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
@@ -267,6 +269,14 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
           await store("revive_silent_events","?on_conflict=event_key",{
             method:"POST", headers:{Prefer:"resolution=ignore-duplicates,return=minimal"}, body:JSON.stringify(row)
           });
+          if(Date.now()<reviewCaptureUntil){
+            try {
+              const sample=reviewRow(event,row,identityKey,driverPhone,dispatchPhones);
+              if(sample) await store("revive_review_sample_48h","?on_conflict=sample_event",{
+                method:"POST",timeoutMs:850,headers:{Prefer:"resolution=ignore-duplicates,return=minimal"},body:JSON.stringify(sample)
+              });
+            } catch { console.warn("Revive temporary review sample save skipped"); }
+          }
         }
         return send(200,'{"status":"ok"}',"application/json");
       }
@@ -371,7 +381,7 @@ export function serve(env=process.env) {
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
     dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandre:env.REVIVE_DISPATCH_SANDRE},
-    readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), store
+    readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), reviewCaptureUntil:Date.parse("2026-12-10T00:00:00Z"), store
   })).listen(Number(env.PORT || 3000));
 }
 
