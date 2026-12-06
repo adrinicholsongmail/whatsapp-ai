@@ -67,10 +67,10 @@ function locationHtml(v){
   } catch {}
   return esc(v);
 }
-function bookingForm({event_key,visit_date,visit_time,therapist,quoted_sar,status,payment_state,booking_details},token) {
-  return '<form method="post" action="/revive/schedule"><input type="hidden" name="token" value="'+token+'"><input type="hidden" name="id" value="'+esc(event_key)+'">'+
+function bookingForm({event_key,visit_date,visit_time,therapist,quoted_sar,status,payment_state,booking_details,updated_at},token) {
+  return '<form method="post" action="/revive/schedule"><input type="hidden" name="token" value="'+token+'"><input type="hidden" name="id" value="'+esc(event_key)+'"><input type="hidden" name="version" value="'+esc(updated_at)+'">'+
     '<label>Date <input required type="date" name="date" value="'+esc(visit_date)+'"></label><label>Time <input required type="time" name="time" value="'+esc(visit_time?.slice(0,5))+'"></label>'+
-    '<label>Therapist <select required name="therapist"><option value="">Choose therapist</option>'+[...new Set([...roster,therapist].filter(Boolean))].map(v=>'<option'+(v===therapist?' selected':'')+'>'+esc(v)+'</option>').join("")+'</select></label>'+
+    '<label>Therapist <select required name="therapist"><option value="">Choose therapist</option>'+[...new Set([...roster,therapist].filter(Boolean))].map(v=>'<option value="'+esc(v)+'"'+(v===therapist?' selected':'')+'>'+esc(staffLabel(v))+'</option>').join("")+'</select></label>'+
     '<label>Quote (SAR) <input type="number" min="0" max="9999.99" step=".01" name="quote" value="'+esc(quoted_sar)+'"></label>'+
     '<label>Booking <select name="status"><option value="confirmed">Confirmed</option><option value="cancelled"'+(status==="cancelled"?' selected':'')+'>Cancelled</option></select></label>'+
     '<label>Payment <select name="payment">'+Object.entries(payLabels).map(([k,v])=>'<option value="'+k+'"'+(k===payment_state?' selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
@@ -79,10 +79,12 @@ function bookingForm({event_key,visit_date,visit_time,therapist,quoted_sar,statu
 const roster = ["Daisy","James","Jenalyn","Sandra","Unassigned"];
 const staffKey = name => {
   const n = String(name ?? "").trim().toLowerCase();
-  return n === "sandray" ? "sandra" : n;
+  return ["sandre","sandry","sandray"].includes(n) ? "sandra" : n==="jennalyn"?"jenalyn":n;
 };
+const staffLabel=name=>({sandra:"Sandry",jenalyn:"Jennalyn"}[staffKey(name)]??name);
+const regularDayOff={daisy:1,james:1,jenalyn:2,sandra:2};
 function scheduleGrid(date, days, rows, staffFilter, token, demo) {
-  const staff=new Map(roster.map(n=>[staffKey(n),n]));
+  const staff=new Map(roster.map(n=>[staffKey(n),staffLabel(n)]));
   for(const r of rows) if(r.therapist && !staff.has(staffKey(r.therapist))) staff.set(staffKey(r.therapist),r.therapist);
   const selected=staff.has(staffFilter) ? staffFilter : "";
   const visible=[...staff].filter(([k])=>!selected||k===selected);
@@ -92,11 +94,12 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
   const slices=Array.from({length:days},(_,i)=>{
     const d=dateAt(i);
     const list=rows.filter(r=>r.visit_date===d);
-    const friday=new Date(d+"T12:00:00Z").getUTCDay()===5;
+    const dayOfWeek=new Date(d+"T12:00:00Z").getUTCDay();
+    const friday=dayOfWeek===5;
     const guide=friday?[...startingSlots.filter(t=>t>="14:00"),"22:30"]:startingSlots;
     const times=[...new Set([...guide,...list.map(r=>r.visit_time?.slice(0,5)).filter(Boolean)])].sort();
     const pretty=new Intl.DateTimeFormat("en-GB",{weekday:"long",month:"short",day:"numeric",timeZone:"UTC"}).format(new Date(d));
-    const headings=visible.map(([,name])=>'<th scope="col">'+esc(name)+'</th>').join("");
+    const headings=visible.map(([key,name])=>'<th scope="col">'+esc(name)+(!demo&&regularDayOff[key]===dayOfWeek?'<br><small>Usual day off</small>':'')+'</th>').join("");
     const cells=times.map(t=>'<tr><th scope="row">'+esc(t)+'</th>'+visible.map(([k])=>{
       const bookings=list.filter(r=>staffKey(r.therapist)===k&&r.visit_time?.slice(0,5)===t);
       const others=list.filter(r=>staffKey(r.therapist)===k&&r.status==="confirmed");
@@ -118,7 +121,7 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
           ["Quoted price",r.quoted_sar==null?"":String(r.quoted_sar)+" SAR"],["Payment",payment],["Notes",d.notes]];
         return '<details class="card '+status+'"'+(unassigned&&selected==="unassigned"?' open':'')+'><summary><strong>'+label+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+
           '</summary><dl>'+lines.map(([k,v,html])=>'<dt>'+k+'</dt><dd>'+(v?(html?v:esc(v)):'Not recorded')+'</dd>').join("")+
-          '</dl>'+(d.assignment_note?'<small class="conflict">'+esc(d.assignment_note)+'</small>':'')+(!demo?'<details class="edit"><summary>'+(unassigned?'Assign therapist':'Edit booking')+'</summary>'+bookingForm(r,token)+'</details>':'')+'</details>';
+          '</dl>'+(d.assignment_note?'<small class="conflict">'+esc(d.assignment_note)+'</small>':'')+(d.reschedule_note?'<small class="conflict">'+esc(d.reschedule_note)+'</small>':'')+(!demo?'<details class="edit"><summary>'+(unassigned?'Assign therapist':'Edit or reschedule')+'</summary>'+bookingForm(r,token)+'</details>':'')+'</details>';
       }).join("");
       return '<td>'+ (conflicts?'<strong class="conflict">Double-booked start</strong>':'')+cards+'</td>';
     }).join("")+'</tr>').join("");
@@ -134,7 +137,7 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
 }
 
 function page(date, days, rows, token, staffFilter, demo) {
-  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.assign{background:#fff1cf;color:#593901}.banner{border:1px solid #dbb86c;border-radius:8px;padding:10px}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.buffer{background:#e8e6ec;color:#473d52;font-size:.86rem}.card summary{cursor:pointer}.card dl{margin:.5rem 0;font-size:.86rem}.card dt{font-weight:650}.card dd{margin:0 0 .35rem;overflow-wrap:anywhere}.edit form,.review form{max-width:900px}.edit label,.review label{display:grid;gap:2px;font-size:.78rem}.edit input,.review input{max-width:190px}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a> · <a href="${demo?'/revive/schedule':'/revive/schedule?preview=1'}">${demo?'Back to live bookings':'See sample bookings'}</a>${demo?'<p><strong>Sample data only. Nothing here is saved.</strong></p>':''}${scheduleGrid(date,days,rows,staffFilter,token,demo)}${demo?"":'<p class="hint">Staff WhatsApp confirmations add bookings automatically. An unassigned booking is still confirmed. Use Assign therapist only to fill in the assignment, or Edit booking to correct a confirmed booking.</p>'}`;
+  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.assign{background:#fff1cf;color:#593901}.banner{border:1px solid #dbb86c;border-radius:8px;padding:10px}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.buffer{background:#e8e6ec;color:#473d52;font-size:.86rem}.card summary{cursor:pointer}.card dl{margin:.5rem 0;font-size:.86rem}.card dt{font-weight:650}.card dd{margin:0 0 .35rem;overflow-wrap:anywhere}.edit form,.review form{max-width:900px}.edit label,.review label{display:grid;gap:2px;font-size:.78rem}.edit input,.review input{max-width:190px}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a> · <a href="${demo?'/revive/schedule':'/revive/schedule?preview=1'}">${demo?'Back to live bookings':'See sample bookings'}</a>${demo?'<p><strong>Sample data only. Nothing here is saved.</strong></p>':''}${scheduleGrid(date,days,rows,staffFilter,token,demo)}${demo?"":'<p class="hint">Staff WhatsApp confirmations add bookings automatically. An unassigned booking is still confirmed. Open a booking to edit its date, time, therapist or service. Calendar edits do not send WhatsApp messages.</p>'}`;
 }
 export function makeStore(base,key) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(base) || !key) throw Error("database configuration missing");
@@ -205,12 +208,24 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
                !/^([01]\d|2[0-3]):[0-5]\d$/.test(time??"") || !therapist || therapist.length>60 ||
                !["confirmed","cancelled"].includes(status) || !["pending","deposit_verified","paid_verified"].includes(payment) ||
                (q && !/^\d{1,4}(?:\.\d{1,2})?$/.test(q))) return send(400);
-            table="revive_silent_schedule";conflict="event_key";
             const details=readDetails(f);
-            if(!details) return send(400);
-            const [prior]=await store("revive_silent_schedule",`?select=booking_details&event_key=eq.${id}&limit=1`);
+            const version=f.get("version")??"";
+            if(!details||!Number.isFinite(Date.parse(version))) return send(400);
+            const [prior]=await store("revive_silent_schedule","?select=booking_details,visit_date,visit_time,therapist,updated_at&event_key=eq."+id+"&limit=1");
             if (!prior) return send(404);
-            data={event_key:id,visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,booking_details:{...prior?.booking_details,...details,assignment_source:"manual",assignment_note:null},updated_at:new Date().toISOString()};
+            const stale=()=>send(409,"This booking changed after you opened it. Go back, refresh the calendar and reopen the booking before saving.");
+            if(prior.updated_at!==version) return stale();
+            const now=new Date().toISOString();
+            const slotChanged=prior.visit_date!==date||prior.visit_time.slice(0,5)!==time;
+            const next={...prior.booking_details,...details};
+            if(prior.therapist!==therapist) {next.assignment_source="manual";next.assignment_note=null;delete next.driver_crosscheck;}
+            if(slotChanged){ next.manual_slot_at=now;next.reschedule_note=null;delete next.driver_crosscheck; }
+            const patched=await store("revive_silent_schedule","?event_key=eq."+id+"&updated_at=eq."+encodeURIComponent(version)+"&select=event_key",{
+              method:"PATCH",headers:{Prefer:"return=representation"},
+              body:JSON.stringify({visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,booking_details:next,updated_at:now})
+            });
+            if(!patched?.length) return stale();
+            return redirect("/revive/schedule?date="+encodeURIComponent(date));
           }
           await store(table,"?on_conflict="+conflict,{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(data)});
           return redirect(url.pathname);
@@ -246,7 +261,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             booking_details:{phone:"+00000001942",district,service,duration,location:"Example address only",notes:"Fictional booking for preview."}});
           return send(200,page(date,days,[example("James","17:30","Jalmuda","Deep tissue",60),example("Daisy","19:00","Jubail Balad","Relaxation",90),example("Jenalyn","20:30","Jubail Industrial","Hot stones",60,"cancelled")],token,staffKey(url.searchParams.get("therapist")),true),"text/html; charset=utf-8");
         }
-        const rows = await store("revive_silent_schedule",`?select=event_key,visit_date,visit_time,therapist,status,quoted_sar,payment_state,booking_details,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`);
+        const rows = await store("revive_silent_schedule",`?select=event_key,visit_date,visit_time,therapist,status,quoted_sar,payment_state,booking_details,updated_at,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`);
         return send(200,page(date,days,rows,token,staffKey(url.searchParams.get('therapist')),false),"text/html; charset=utf-8");
       }
       // The legacy provider route and everything else are inactive.

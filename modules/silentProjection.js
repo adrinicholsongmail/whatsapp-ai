@@ -10,8 +10,8 @@ function isoDate(v) {
 const arNorm=s=>s.normalize("NFKC").replace(/[\u064b-\u065f\u0670ـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه");
 const monthKeys=["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
 const therapistNames = Object.freeze({
-  james:"James","جيمس":"James",daisy:"Daisy","ديزي":"Daisy",jenny:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn",
-  sandra:"Sandra",sandray:"Sandra","ساندرا":"Sandra","ساندري":"Sandra"
+  james:"James","جيمس":"James",daisy:"Daisy","ديزي":"Daisy",jennalyn:"Jenalyn",jenny:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn",
+  sandra:"Sandra",sandray:"Sandra",sandry:"Sandra",sandre:"Sandra","ساندرا":"Sandra","ساندري":"Sandra"
 });
 const weekdayKeys=["الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه","السبت"];
 function field(copy, labels) {
@@ -82,6 +82,39 @@ function bookingClue(copy,staff,occurred) {
   if(clock&&!visitTime) return null;
   return {type:"requested",therapist,...(visitTime?{time:visitTime}:{}),...(localDay?{date:localDay}:{})};
 }
+
+function rescheduleClue(copy,staff,occurred) {
+  const txt=arNorm(copy).toLowerCase().trim().replace(/\b([ap])\.m\./g,"$1m");
+  const first=txt.split(/\r?\n/)[0];
+  const expressStaff=/^(?:(?:confirmed[,:]?\s+)?(?:your )?(?:appointment|booking) (?:is |has been |was )?rescheduled|(?:تم\s+(?:تغيير|تعديل|نقل|اعاده\s+جدوله)\s+(?:حجزك|الحجز|موعدك|الموعد)))(?:$|[\s.!،:])/i;
+  const expressCustomer=/^(?:can (?:i|we) (?:reschedule|move|change) (?:my |our |the )?(?:booking |appointment |it )?|(?:i (?:want|need|would like) to |please )?(?:reschedule|move|change) (?:my |our |the )?(?:booking |appointment |it )?|(?:ممكن |ابغى |ابي )?(?:اغير|نغير|نعدل|اعدل|انقل|ننقل|تغيير|تعديل|نقل) (?:موعدي|الحجز|الموعد|حجزي)\s*)/i;
+  if(staff?!expressStaff.test(first):!expressCustomer.test(first)) return null;
+  if(staff&&(/[؟?]/.test(first)||/\b(?:if|not|cannot|can't|instead of confirming)\b|اذا|في حال|مو مؤكد|لا نقدر/.test(first))) return null;
+  let d=field(copy,["new date","new day","التاريخ الجديد","اليوم الجديد","date","day","التاريخ","اليوم"]);
+  let h=field(copy,["new time","الوقت الجديد","الساعه الجديده","time","الوقت","الساعه"]);
+  if(!d&&!h){
+    const pattern=/(?:^|\s)(?:to|الى|للساعه|لساعه)\s+(\d{1,2}(?::[0-5]\d)?\s*(?:am|pm|مساء|صباحا?|م|ص)?)\s+(today|tomorrow|اليوم|بكره|بكرا|20\d{2}-\d\d-\d\d)[.!؟?]*$/i;
+    const end=first.match(pattern);
+    if(end){h=end[1];d=end[2];}
+  }
+  const day=(x)=>{
+    if(/^(?:today|tomorrow|اليوم|بكره|بكرا)$/.test(x))
+      return new Date(+occurred+(3+(/^(?:tomorrow|بكره|بكرا)$/.test(x)?24:0))*3600000).toISOString().slice(0,10);
+    return localBookingDate(x,occurred);
+  };
+  const date=day(d);
+  if(!date) return null;
+  const friday=new Date(date+"T12:00:00Z").getUTCDay()===5;
+  const time=localBookingTime(h,friday);
+  if(!time) return null;
+  const oldD=field(copy,["previous date","old date","التاريخ السابق","التاريخ القديم"]);
+  const oldT=field(copy,["previous time","old time","الوقت السابق","الوقت القديم"]);
+  const oldDate=oldD?day(oldD):null;
+  const oldTime=oldT&&oldDate?localBookingTime(oldT,new Date(oldDate+"T12:00:00Z").getUTCDay()===5):null;
+  if((oldD||oldT)&&(!oldDate||!oldTime)) return null;
+  return {date,time,...(oldDate?{old_date:oldDate,old_time:oldTime}:{})};
+}
+
 export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   if (!key || !connection || event.connection?.id !== connection) return null;
   const m = event.data?.message;
@@ -134,6 +167,15 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   }
   // Only retain operational fields from a staff confirmation, not the transcript or any receipt.
   const booking = {};
+  const change=m.type==="text"&&!dispatchRecipient&&!cancelled?rescheduleClue(copy,staff,time):null;
+  if(change) {
+    booking.reschedule_clue=change;
+    kind=staff?"reschedule_confirmed":"reschedule_requested";
+  }
+  if(staff&&m.type==="text"&&!dispatchRecipient&&kind==="staff_activity") {
+    const ack=bookingClue(copy,true,time);
+    if(ack?.type==="ack") booking.reschedule_ack=true;
+  }
   if(m.type==="text" && !dispatchRecipient && kind!=="confirmation_candidate" && !confirmed && !changed && !cancelled) {
     const clue=bookingClue(copy,staff,time);
     if(clue) booking.assignment_clue=clue;

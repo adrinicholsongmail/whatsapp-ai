@@ -1,4 +1,7 @@
 import test from "node:test";
+import {createServer} from "node:http";
+import {createHmac} from "node:crypto";
+import {makeHandler} from "../modules/silentServer.js";
 import assert from "node:assert/strict";
 import {project} from "../modules/silentProjection.js";
 import fs from "node:fs";
@@ -33,7 +36,7 @@ test("production SQL: confirmation, exact matching, late dispatch, conflict, ove
     await db.exec("create role anon; create role authenticated; create role service_role;");
     await db.exec(fs.readFileSync(new URL("../migrations/20261204_revive_silent_observer.sql",import.meta.url),"utf8"));
     await db.exec("alter table revive_silent_events add column booking_details jsonb; alter table revive_silent_schedule add column booking_details jsonb;");
-    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql","20261206_revive_contextual_ack.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql","20261206_revive_contextual_ack.sql","20261206_revive_confirmed_reschedule.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
     const write=(role,recipient,copy,minute)=>{
       const row=session(role,recipient,copy,minute);
       const k=Object.keys(row);
@@ -104,5 +107,68 @@ test("production SQL: confirmation, exact matching, late dispatch, conflict, ove
     await write("staff","+966500000128","Okay",44);
     await write("staff","+966500000128",final("19:00")+"\nBut Daisy is not available",45);
     assert.equal((await person("19:00"))[0].therapist,"Unassigned");
+
+    const c8="+966500000128";
+    const original=(await person("19:00"))[0];
+    await write("customer",c8,"Can I reschedule to 7:15 pm today?",46);
+    assert.equal((await person("19:00")).length,1);
+    assert.equal((await person("19:15")).length,0);
+    await write("staff",c8,"Okay",47);
+    assert.equal((await person("19:00")).length,0);
+    assert.equal((await person("19:15")).length,1);
+    assert.equal((await person("19:15"))[0].booking_details.phone,original.booking_details.phone);
+    await write("staff",c8,final("19:15"),48);
+    assert.equal((await person("19:15")).length,1);
+    await write("staff",c8,"Your appointment has been rescheduled.\nNew date: "+date+"\nNew time: 19:30",49);
+    assert.equal((await person("19:15")).length,0);
+    assert.equal((await person("19:30")).length,1);
+    await write("staff",c8,final("19:00"),50);
+    assert.equal((await person("19:00")).length,0);
+
+    const c9="+966500000129";
+    await write("staff",c9,final("18:15"),50);
+    await write("customer",c9,"أبغى أغير موعدي للساعة ٧:٤٥ اليوم",51);
+    await write("staff",c9,final("19:45"),52);
+    assert.equal((await person("18:15")).length,0);
+    assert.equal((await person("19:45")).length,1);
+
+    await write("staff",c9,final("20:15"),53);
+    await write("customer",c9,"Please reschedule to 8:45 pm today",54);
+    await write("staff",c9,"yes",55);
+    assert.equal((await person("20:45")).length,0);
+    assert.equal((await person("19:45")).length,1);
+    assert.equal((await person("20:15")).length,1);
+    await write("staff",c9,"Your appointment has been rescheduled.\nOld date: "+date+"\nOld time: 20:15\nNew date: "+date+"\nNew time: 20:45",56);
+    assert.equal((await person("20:15")).length,0);
+    assert.equal((await person("20:45")).length,1);
   } finally { await db.close(); }
+});
+test("calendar lets authorized staff reassign, change the slot and change the service without sending",async t=>{
+ const id="a".repeat(64),password="synthetic-calendar-edit-test-password";
+ const version="2026-12-06T07:00:00+00:00";
+ const row={event_key:id,visit_date:date,visit_time:"15:00:00",therapist:"Daisy",status:"confirmed",payment_state:"pending",updated_at:version,booking_details:{service:"Relaxation"}};
+ const writes=[];
+ const srv=createServer(makeHandler({secret:"test",identityKey:"test",connection:"pilot",cutoff:"2026-12-04T00:00:00Z",dashboardPassword:password,store:async(table,q,opts)=>{
+   if(opts?.method==="PATCH"){writes.push({table,q,data:JSON.parse(opts.body)});return [{event_key:id}];}
+   if(table==="revive_silent_events")return [{event_key:id,kind:"confirmation_candidate"}];
+   if(table==="revive_silent_schedule")return [row];
+   return [];
+ }}));
+ await new Promise(r=>srv.listen(0,"127.0.0.1",r));t.after(()=>srv.close());
+ const url="http://127.0.0.1:"+srv.address().port;
+ const authorization="Basic "+Buffer.from("coordinator:"+password).toString("base64");
+ const token=createHmac("sha256",password).update("coordinator-form-v1").digest("hex");
+ const request=(ver)=>fetch(url+"/revive/schedule",{method:"POST",headers:{authorization},redirect:"manual",
+   body:new URLSearchParams({id,token,date:"2026-12-07",time:"16:15",therapist:"Jenalyn",status:"confirmed",payment:"pending",service:"Deep tissue",version:ver})});
+ const html=await (await fetch(url+"/revive/schedule?date="+date,{headers:{authorization}})).text();
+ assert.match(html,/Edit or reschedule/);assert.match(html,/name="version"/);assert.match(html,/Sandry/);assert.match(html,/Jennalyn/);
+ const monday=await (await fetch(url+"/revive/schedule?date=2026-12-07",{headers:{authorization}})).text();
+ assert.match(monday,/Daisy<br><small>Usual day off/);assert.match(monday,/James<br><small>Usual day off/);
+ assert.equal((await request("2026-12-05T07:00:00Z")).status,409);
+ const res=await request(version);
+ assert.equal(res.status,303);assert.equal(res.headers.get("location"),"/revive/schedule?date=2026-12-07");
+ assert.equal(writes.length,1);assert.equal(writes[0].table,"revive_silent_schedule");
+ assert.equal(writes[0].data.visit_time,"16:15");assert.equal(writes[0].data.therapist,"Jenalyn");
+ assert.equal(writes[0].data.booking_details.service,"Deep tissue");
+ assert.ok(writes[0].data.booking_details.manual_slot_at);
 });
