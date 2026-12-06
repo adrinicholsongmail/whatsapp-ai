@@ -76,3 +76,16 @@ test("Arabic staff quick reply carries the exact booked slot and known therapist
   assert.notEqual(project(staff("If your booking is confirmed 2026-12-04 18:00"),secret,"conn_test").kind,"confirmation_candidate");
   assert.notEqual(project(staff("Booking cancelled, your appointment is confirmed 2026-12-04 18:00"),secret,"conn_test").kind,"confirmation_candidate");
 });
+
+test("matches Arabic and English aliases without guessing the assignment",()=>{
+  for(const [message,fromStaff,type,name] of [["أبي الأخصائية دايزي",false,"requested","Daisy"],["أقدر أحجز مع جيني؟",false,"requested","Jenalyn"],["تمام، الأخصائية دايزي متاحة",true,"available","Daisy"],["موعدك مع الأخصائية جيني",true,"assigned","Jenalyn"],["بتجيك جينلين",true,"assigned","Jenalyn"],["الأخصائية دايزي مو متاحة",true,"stop",null],["جيني أو دايزي",true,null,null],["ممكن تجيك جيني",true,null,null],["عندكم موعد؟",false,null,null],["راح يجيك ساندري",true,"assigned","Sandra"],["راح تجيك جيني؟",true,null,null],["Your therapist will be Jeanie",true,"assigned","Jenalyn"],["Your therapist will be Sander",true,"assigned","Sandra"],["بيجيك جيمز",true,"assigned","James"]]) {
+    const r=project((fromStaff?staff:inbound)(message),secret,"conn_test");
+    assert.equal(r.booking_details?.assignment_clue?.type??null,type,message);
+    assert.equal(r.booking_details?.assignment_clue?.therapist??null,name,message);
+  }
+  for(const [tail,name] of [["\nموعدك مع الأخصائية جيني","Jenalyn"],["\nالأخصائية دايزي متاحة",null],["\nالأخصائية: دايزي\nموعدك مع الأخصائية جيني",null]]) {
+    const r=project(staff("تم تأكيد موعدك\nاليوم: الجمعة ٤ ديسمبر\nالساعة: ١٠:٣٠ مساء"+tail),secret,"conn_test");
+    assert.equal(r.kind,"confirmation_candidate");
+    assert.equal(r.booking_details?.therapist??null,name,tail);
+  }
+});
