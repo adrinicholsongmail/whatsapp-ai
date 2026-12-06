@@ -15,7 +15,7 @@ const inbound=(text,id="a")=>envelope("message.received",{id,type:"text",from:"9
 test("projection preserves a human quote and explicit slot, not raw content",()=>{
   const x=project(staff("تم تأكيد حجزك ٢٠٢٦-١٢-٠٥ ١٩:٠٠ السعر ٢٥٠ ريال"),secret,"conn_test");
   assert.equal(x.quoted_sar,250); assert.equal(x.visit_date,"2026-12-05"); assert.equal(x.visit_time,"19:00");
-  assert.equal(x.kind,"confirmation_candidate"); assert.ok(!JSON.stringify(x).includes("966500000001"));
+  assert.equal(x.kind,"confirmation_candidate"); assert.equal(x.booking_details.phone,"+966500000001"); assert.ok(!Object.hasOwn(x,"body"));
 });
 test("separates inquiry, multiple prices, ambiguous schedules, and learning",()=>{
   assert.equal(project(inbound("How much is the massage?"),secret,"conn_test").faq_intent,"price");
@@ -59,4 +59,20 @@ test("actual HTTP entry writes only private projected rows and never routes a se
   assert.equal((await fetch(url+"/revive/dialogue",{headers:{authorization}})).status,200);
   assert.equal((await fetch(url+"/revive/schedule?date=2026-02-30",{headers:{authorization}})).status,400);
   assert.equal((await fetch(url+"/revive/dialogue",{method:"POST",headers:{authorization},body:"token=bad&id="+"a".repeat(64)})).status,403);
+});
+
+
+test("Arabic staff quick reply carries the exact booked slot and known therapist",()=>{
+  const msg = "تم تأكيد موعدك\n📅 اليوم: الجمعة ٤ ديسمبر\n⏰ الساعة: ١٠:٣٠ مساء\nالأخصائية: ديزي\nنوع المساج: استرخاء\nالمدة: ٦٠ دقيقة\nإجمالي الفاتورة: ٢٥٠ ريال\nيرجى الاستعداد لموعدك".replaceAll("\\\n","\n");
+  const e=staff(msg, "final");
+  const r=project(e,secret,"conn_test");
+  assert.equal(r.kind,"confirmation_candidate");
+  assert.equal(r.visit_time,"22:30");
+  assert.equal(r.booking_details.therapist,"Daisy");
+  assert.equal(r.booking_details.duration,60);
+  assert.equal(r.quoted_sar,250);
+  assert.equal(project(e,secret,"conn_test","whatsapp:+966500000001").kind,"staff_activity");
+  assert.notEqual(project(inbound(msg),secret,"conn_test").kind,"confirmation_candidate");
+  assert.notEqual(project(staff("If your booking is confirmed 2026-12-04 18:00"),secret,"conn_test").kind,"confirmation_candidate");
+  assert.notEqual(project(staff("Booking cancelled, your appointment is confirmed 2026-12-04 18:00"),secret,"conn_test").kind,"confirmation_candidate");
 });

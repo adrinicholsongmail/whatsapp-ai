@@ -76,7 +76,7 @@ function bookingForm({event_key,visit_date,visit_time,therapist,quoted_sar,statu
     '<label>Payment <select name="payment">'+Object.entries(payLabels).map(([k,v])=>'<option value="'+k+'"'+(k===payment_state?' selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
     detailsFields(booking_details)+'<button>Save booking</button></form>';
 }
-const roster = ["Daisy","James","Jenalyn","Sandra"];
+const roster = ["Daisy","James","Jenalyn","Sandra","Unassigned"];
 const staffKey = name => {
   const n = String(name ?? "").trim().toLowerCase();
   return n === "sandray" ? "sandra" : n;
@@ -102,6 +102,7 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
       const others=list.filter(r=>staffKey(r.therapist)===k&&r.status==="confirmed");
       const blocked=others.some(r=>r.booking_details?.duration&& mins(r.visit_time)<mins(t)&&
         mins(r.visit_time)+r.booking_details.duration+30>mins(t));
+      if(!bookings.length && k==="unassigned") return "<td>—</td>";
       if(!bookings.length) return blocked?'<td class="buffer">Session / buffer</td>':'<td class="unknown">Check availability</td>';
       const conflicts=bookings.filter(r=>r.status==="confirmed").length>1 || (blocked&&bookings.some(r=>r.status==="confirmed"));
       const cards=bookings.map(r=>{
@@ -128,10 +129,8 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
     '<p class="hint">Saudi time · Core slots and confirmed starts. The calendar shows a 30-minute buffer after recorded sessions; check the therapist’s shift and driver travel before offering a gap.</p>'+slices;
 }
 
-function page(date, days, rows, review, token, staffFilter, demo) {
-  const known=new Set(rows.map(r=>r.event_key));
-  const notes = review.filter(x=>!known.has(x.event_key)).map(x=>'<tr><td>'+esc(x.client_ref)+'</td><td>'+esc(x.kind)+'</td><td>'+esc(x.quoted_sar)+'</td><td>'+bookingForm(x,token)+'</td></tr>').join("");
-  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.buffer{background:#e8e6ec;color:#473d52;font-size:.86rem}.card summary{cursor:pointer}.card dl{margin:.5rem 0;font-size:.86rem}.card dt{font-weight:650}.card dd{margin:0 0 .35rem;overflow-wrap:anywhere}.edit form,.review form{max-width:900px}.edit label,.review label{display:grid;gap:2px;font-size:.78rem}.edit input,.review input{max-width:190px}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a> · <a href="${demo?'/revive/schedule':'/revive/schedule?preview=1'}">${demo?'Back to live bookings':'See sample bookings'}</a>${demo?'<p><strong>Sample data only. Nothing here is saved.</strong></p>':''}${scheduleGrid(date,days,rows,staffFilter,token,demo)}${demo?'':'<section class="review"><h2>Needs review · latest</h2><table><thead><tr><th>Client reference</th><th>Type</th><th>Quote (SAR)</th><th>Proposed booking</th></tr></thead><tbody>'+notes+'</tbody></table></section>'}`;
+function page(date, days, rows, token, staffFilter, demo) {
+  return heading+`<title>Revive therapist calendar</title><style>body{font:16px system-ui;margin:clamp(12px,3vw,32px);color:#291a35;background:#fbf8ff}h1,h2{margin:0 0 12px}a{color:#654081}.filters,.links{display:flex;gap:12px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters label{display:grid;gap:4px;font-size:.85rem;font-weight:600}input,select,button{font:inherit;border:1px solid #b9a7c8;border-radius:7px;padding:7px;background:white;color:inherit}button{cursor:pointer}.day,.review{background:white;border:1px solid #e4d9ef;border-radius:14px;padding:13px;margin:16px 0}.table-wrap,.review{overflow-x:auto}table{border-collapse:collapse;width:100%;text-align:left}td,th{padding:8px;border-bottom:1px solid #e8dfef;vertical-align:top}.grid th:first-child{position:sticky;left:0;background:white;white-space:nowrap}.grid td{min-width:105px}.grid thead th{background:#f4ebff}.card,.legend span{border-radius:8px;padding:7px;display:inline-block}.card{display:block;margin-bottom:4px}.card small{display:block;margin-top:3px}.booked{background:#e4d1fa;color:#33164f}.cancelled{background:#ffe5e5;color:#78212c}.unknown{background:#f4f3f6;color:#514b5d;font-size:.86rem}.buffer{background:#e8e6ec;color:#473d52;font-size:.86rem}.card summary{cursor:pointer}.card dl{margin:.5rem 0;font-size:.86rem}.card dt{font-weight:650}.card dd{margin:0 0 .35rem;overflow-wrap:anywhere}.edit form,.review form{max-width:900px}.edit label,.review label{display:grid;gap:2px;font-size:.78rem}.edit input,.review input{max-width:190px}.conflict{display:block;color:#8e281b}.hint{color:#514b5d;font-size:.9rem}.review form{display:flex;flex-wrap:wrap;gap:4px}</style><h1>Revive therapist calendar</h1><a href="/revive/dialogue">Dialogue review</a> · <a href="${demo?'/revive/schedule':'/revive/schedule?preview=1'}">${demo?'Back to live bookings':'See sample bookings'}</a>${demo?'<p><strong>Sample data only. Nothing here is saved.</strong></p>':''}${scheduleGrid(date,days,rows,staffFilter,token,demo)}${demo?"":'<p class="hint">Staff WhatsApp confirmations add bookings automatically. If no therapist is named, the booking appears under Unassigned. Use Edit booking only for corrections.</p>'}`;
 }
 export function makeStore(base,key) {
   if (!/^https:\/\/[a-z0-9]+\.supabase\.co\/?$/.test(base) || !key) throw Error("database configuration missing");
@@ -144,7 +143,7 @@ export function makeStore(base,key) {
     return r.status===204||options.method==="POST" ? null : r.json();
   };
 }
-export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword}) {
+export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone}) {
   if (!secret || !connection || !identityKey || !Number.isFinite(Date.parse(cutoff))) throw Error("observer configuration missing");
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
@@ -166,7 +165,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         if (!validSignature(raw,req.headers,secret)) return send(403);
         let event;
         try { event=JSON.parse(raw); } catch { return send(400); }
-        const row=project(event ?? {},identityKey,connection);
+        const row=project(event ?? {},identityKey,connection,driverPhone);
         if (row && Date.parse(row.occurred_at)>=Date.parse(cutoff)) {
           await store("revive_silent_events","?on_conflict=event_key",{
             method:"POST", headers:{Prefer:"resolution=ignore-duplicates,return=minimal"}, body:JSON.stringify(row)
@@ -198,7 +197,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
           } else {
             const date=f.get("date"),time=f.get("time"),therapist=(f.get("therapist")??"").trim();
             const status=f.get("status"),payment=f.get("payment"),q=f.get("quote")??"";
-            if (!["confirmation_candidate","schedule_review"].includes(e.kind) || !dateOk(date??"") ||
+            if (e.kind!=="confirmation_candidate" || !dateOk(date??"") ||
                !/^([01]\d|2[0-3]):[0-5]\d$/.test(time??"") || !therapist || therapist.length>60 ||
                !["confirmed","cancelled"].includes(status) || !["pending","deposit_verified","paid_verified"].includes(payment) ||
                (q && !/^\d{1,4}(?:\.\d{1,2})?$/.test(q))) return send(400);
@@ -206,6 +205,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             const details=readDetails(f);
             if(!details) return send(400);
             const [prior]=await store("revive_silent_schedule",`?select=booking_details&event_key=eq.${id}&limit=1`);
+            if (!prior) return send(404);
             data={event_key:id,visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,booking_details:{...prior?.booking_details,...details},updated_at:new Date().toISOString()};
           }
           await store(table,"?on_conflict="+conflict,{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(data)});
@@ -240,13 +240,10 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         if(demo) {
           const example=(therapist,visit_time,district,service,duration,status="confirmed")=>({visit_date:date,visit_time,therapist,status,quoted_sar:200,payment_state:"pending",
             booking_details:{phone:"+00000001942",district,service,duration,location:"Example address only",notes:"Fictional booking for preview."}});
-          return send(200,page(date,days,[example("James","17:30","Jalmuda","Deep tissue",60),example("Daisy","19:00","Jubail Balad","Relaxation",90),example("Jenalyn","20:30","Jubail Industrial","Hot stones",60,"cancelled")],[],token,staffKey(url.searchParams.get("therapist")),true),"text/html; charset=utf-8");
+          return send(200,page(date,days,[example("James","17:30","Jalmuda","Deep tissue",60),example("Daisy","19:00","Jubail Balad","Relaxation",90),example("Jenalyn","20:30","Jubail Industrial","Hot stones",60,"cancelled")],token,staffKey(url.searchParams.get("therapist")),true),"text/html; charset=utf-8");
         }
-        const [rows,review] = await Promise.all([
-          store("revive_silent_schedule",`?select=event_key,visit_date,visit_time,therapist,status,quoted_sar,payment_state,booking_details,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`),
-          store("revive_silent_events","?select=event_key,client_ref,kind,quoted_sar,visit_date,visit_time,booking_details&kind=in.(confirmation_candidate,schedule_review)&order=occurred_at.desc&limit=30")
-        ]);
-        return send(200,page(date,days,rows,review,token,staffKey(url.searchParams.get('therapist')),false),"text/html; charset=utf-8");
+        const rows = await store("revive_silent_schedule",`?select=event_key,visit_date,visit_time,therapist,status,quoted_sar,payment_state,booking_details,revive_silent_events(client_ref)&visit_date=gte.${date}&visit_date=lt.${until}&order=visit_date,visit_time&limit=500`);
+        return send(200,page(date,days,rows,token,staffKey(url.searchParams.get('therapist')),false),"text/html; charset=utf-8");
       }
       // The legacy provider route and everything else are inactive.
       return send(404);
@@ -260,6 +257,7 @@ export function serve(env=process.env) {
   return createServer(makeHandler({
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
-    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, store
+    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.DRIVER_WHATSAPP, store
   })).listen(Number(env.PORT || 3000));
 }
+
