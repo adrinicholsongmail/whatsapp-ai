@@ -335,3 +335,13 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
     visit_time:kind==="confirmation_candidate"?bookedTime:null };
 }
 
+
+export function profileTherapist(value,source="image") {
+  const copy=arNorm(String(value??"").slice(0,3500)).toLowerCase();
+  const marker=/(?:\b(?:therapist|specialist|profile|massage therapist)\b|(?:الاخصائيه?|المعالجه?|بروفايل|الملف التعريفي))/u;
+  if(!marker.test(copy)) return null;
+  if(source==="image" && !/(?:\brevive\b|ريفايف|ريفايڤ)/u.test(copy)) return null;
+  if(/\b(?:confirmed|cancelled|rescheduled|receipt|invoice)\b|تاکيد|تاكيد الحجز|تاكيد الموعد|فاتوره|ايصال|حواله|\d{7,}/u.test(normalize(copy))) return null;
+  const names=[...new Set([...copy.matchAll(/[\p{L}]+/gu)].map(m=>knownTherapist(m[0])).filter(Boolean))];
+  return names.length===1?names[0]:null;
+}
