@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { pinReference,project } from "./silentProjection.js";
 import { proposedReply } from "./silentFaq.js";
+import { makeStaffProfileReader } from "./silentStaffProfile.js";
 
 function equal(a,b) {
   const x = Buffer.from(a), y = Buffer.from(b);
@@ -152,7 +153,7 @@ export function makeStore(base,key) {
     return r.status===204||options.method==="POST" ? null : r.json();
   };
 }
-export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones}) {
+export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile}) {
   if (!secret || !connection || !identityKey || !Number.isFinite(Date.parse(cutoff))) throw Error("observer configuration missing");
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
@@ -177,6 +178,19 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         try { event=JSON.parse(raw); } catch { return send(400); }
         const row=project(event ?? {},identityKey,connection,driverPhone,dispatchPhones);
         if (row && Date.parse(row.occurred_at)>=Date.parse(cutoff)) {
+          if(readStaffProfile && row.direction==="staff" && row.media_type==="image"){
+            const canonicalPhone=v=>{
+              const n=String(v??"").replace(/\D/g,"");
+              return /^05\d{8}$/.test(n)?"966"+n.slice(1):n;
+            };
+            const internal=[driverPhone,...Object.values(dispatchPhones??{})].map(canonicalPhone).filter(Boolean);
+            if(!internal.includes(canonicalPhone(event.data?.message?.to))){
+              const therapist=await readStaffProfile(event.data?.message?.image);
+              if(["James","Daisy","Jenalyn","Sandra"].includes(therapist)){
+                row.booking_details={...(row.booking_details??{}),assignment_clue:{type:"offered_profile",therapist}};
+              }
+            }
+          }
           await store("revive_silent_events","?on_conflict=event_key",{
             method:"POST", headers:{Prefer:"resolution=ignore-duplicates,return=minimal"}, body:JSON.stringify(row)
           });
@@ -280,7 +294,8 @@ export function serve(env=process.env) {
   return createServer(makeHandler({
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
-    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandra:env.REVIVE_DISPATCH_SANDRE}, store
+    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandra:env.REVIVE_DISPATCH_SANDRE},
+    readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), store
   })).listen(Number(env.PORT || 3000));
 }
 
