@@ -21,6 +21,18 @@ function field(copy, labels) {
   });
   return found.length===1?found[0]:"";
 }
+
+function operativeConfirmation(copy) {
+  const lines=copy.split(/\r?\n/);
+  const clean=s=>arNorm(s).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu,"").trim();
+  const header=lines.findIndex(line=>line.trim());
+  if(header<0||!/^(?:تم تاكيد (?:موعدك|موعدكم|حجزك|حجزكم|الحجز)|your (?:booking|appointment) (?:is|has been) (?:confirmed|scheduled)|booking confirmed)$/i.test(clean(lines[header])))return copy;
+  const footer=lines.findIndex((line,index)=>index>header&&/^(?:شروط (?:الحجز والالغاء|الالغاء والحجز|الالغاء)|سياسه (?:الحجز والالغاء|الالغاء والحجز|الالغاء)|(?:booking and )?cancellation policy)$/i.test(clean(line)));
+  if(footer<0)return copy;
+  const body=lines.slice(0,footer).join("\n");
+  return field(body,["اليوم","التاريخ","date","day"])&&field(body,["الساعه","الوقت","time"])?body:copy;
+}
+
 function localBookingDate(value, occurred) {
   const v=value.trim().replace(/\*/g,"").trim();
   if(isoDate(v)) return v;
@@ -193,21 +205,22 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   const dispatchRecipient=staff&&(driverCopy||staffRecipients.length>0||(/^\d{8,15}$/.test(labelledCustomer)&&labelledCustomer!==digits));
   const dispatchRole=driverCopy&&staffRecipients.length===0?"driver":!driverCopy&&staffRecipients.length===1?"therapist":null;
   const receipt = inbound && /^(image|document)$/.test(m.type);
-  const dateMatches = [...new Set(copy.match(/\b20\d{2}-\d\d-\d\d\b/g) ?? [])];
-  const times = [...new Set([...copy.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\s*(am|pm|ص|م)?(?=$|[^\w])/gi)].map(([,h,m,a]) => {
+  const operative=staff&&!dispatchRecipient?operativeConfirmation(copy):copy;
+  const dateMatches = [...new Set(operative.match(/\b20\d{2}-\d\d-\d\d\b/g) ?? [])];
+  const times = [...new Set([...operative.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\s*(am|pm|ص|م)?(?=$|[^\w])/gi)].map(([,h,m,a]) => {
     const hh = a ? (+h % 12) + (/pm|م/i.test(a) ? 12 : 0) : +h;
     return a && (+h < 1 || +h > 12) ? null : `${String(hh).padStart(2,"0")}:${m}`;
   }).filter(Boolean))];
-  const confirmed = /\b(?:your (?:booking|appointment) (?:is|has been) (?:confirmed|scheduled)|booking confirmed)\b|تم\s+تأكيد\s+(?:حجزك|الحجز|موعدك)/i.test(copy) ||
-    /(?:تم\s+(?:جدولة|حجز)\s+(?:موعدك|موعدكم)|موعدك(?:م)?\s+(?:مؤكد|مجدول))/.test(copy);
-  const cancelled = /\b(?:your (?:booking|appointment) (?:is|has been) cancel[l]?ed|booking cancel[l]?ed)\b|تم\s+إلغاء\s+(?:حجزك|الحجز|موعدك)/i.test(copy);
-  const changed = /\brescheduled\b|تم\s+(?:تغيير|تعديل)\s+(?:حجزك|الحجز|موعدك)/i.test(copy);
-  const quotes = staff ? [...new Set([...copy.matchAll(/(?:^|[^\d.,])([1-9]\d{0,3}(?:[.,]\d\d)?)[ \t]*(?:SAR\b|SR\b|ريال|ر\.?س)/gi)].map(x=>Number(x[1].replace(",","."))))] : [];
-  const ambiguousPrice = /\b(?:deposit|balance|remaining|discount|delivery fee|starts? from|or)\b|عربون|متبقي|خصم|توصيل|ابتداء|\sأو\s/i.test(copy);
+  const confirmed = /\b(?:your (?:booking|appointment) (?:is|has been) (?:confirmed|scheduled)|booking confirmed)\b|تم\s+تأكيد\s+(?:حجزك|الحجز|موعدك(?:م)?|حجزكم)/i.test(operative) ||
+    /(?:تم\s+(?:جدولة|حجز)\s+(?:موعدك|موعدكم)|موعدك(?:م)?\s+(?:مؤكد|مجدول))/.test(operative);
+  const cancelled = /\b(?:your (?:booking|appointment) (?:is|has been) cancel[l]?ed|booking cancel[l]?ed)\b|تم\s+إلغاء\s+(?:حجزك|الحجز|موعدك)/i.test(operative);
+  const changed = /\brescheduled\b|تم\s+(?:تغيير|تعديل)\s+(?:حجزك|الحجز|موعدك)/i.test(operative);
+  const quotes = staff ? [...new Set([...operative.matchAll(/(?:^|[^\d.,])([1-9]\d{0,3}(?:[.,]\d\d)?)[ \t]*(?:SAR\b|SR\b|ريال|ر\.?س)/gi)].map(x=>Number(x[1].replace(",","."))))] : [];
+  const ambiguousPrice = /\b(?:deposit|balance|remaining|discount|delivery fee|starts? from|or)\b|عربون|متبقي|خصم|توصيل|ابتداء|\sأو\s/i.test(operative);
   const labelPrice=field(copy,["اجمالي الفاتوره","الاجمالي","total","total price"]).match(/^([1-9]\d{0,3}(?:[.,]\d{1,2})?)\s*(?:ريال|sar|sr|ر\.?س)?$/i);
   const quoted = confirmed&&labelPrice ? Number(labelPrice[1].replace(",", ".")) : quotes.length === 1 && !ambiguousPrice ? quotes[0] : null;
-  const dayLine=field(copy,["اليوم","التاريخ","date","day"]);
-  const hourLine=field(copy,["الساعه","الوقت","time"]);
+  const dayLine=field(operative,["اليوم","التاريخ","date","day"]);
+  const hourLine=field(operative,["الساعه","الوقت","time"]);
   const bookedDate=dayLine?localBookingDate(dayLine,time):dateMatches.length===1?isoDate(dateMatches[0]):null;
   const friday=!!bookedDate&&new Date(bookedDate+"T12:00:00Z").getUTCDay()===5;
   const timeCandidate=hourLine?localBookingTime(hourLine,friday):times.length===1?times[0]:null;
@@ -215,7 +228,7 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   let kind = staff ? "staff_activity" : receipt ? "media_review" : "customer_activity";
   if (staff) {
     if (cancelled || changed || confirmed) kind = "schedule_review";
-    const conditional = /\b(?:once|if) (?:your |the )?(?:booking|appointment)\b|اذا (?:تم |تاكد)|في حال/.test(arNorm(copy).toLowerCase());
+    const conditional = /\b(?:once|if) (?:your |the )?(?:booking|appointment)\b|اذا (?:تم |تاكد)|في حال(?![\p{L}])/u.test(arNorm(operative).toLowerCase());
     if (confirmed && !conditional && !dispatchRecipient && !cancelled && !changed && bookedDate && bookedTime) kind = "confirmation_candidate";
     if(dispatchRecipient) kind = "staff_activity";
     if (!dispatchRecipient && kind === "staff_activity" && quotes.length) kind = "quote_review";
