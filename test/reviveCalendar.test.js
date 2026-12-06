@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
-import { createHmac } from "node:crypto";
+import { createHmac, createHash } from "node:crypto";
 import { makeHandler } from "../modules/silentServer.js";
 import { project } from "../modules/silentProjection.js";
 const secret="fixture-webhook", identityKey="fixture-identity",connection="fixture-line";
@@ -10,17 +10,17 @@ const hdr={Authorization:"Basic "+Buffer.from("coordinator:"+dashboardPassword).
 const token=createHmac("sha256",dashboardPassword).update("coordinator-form-v1").digest("hex");
 const id="a".repeat(64), date="2026-12-07";
 const details={phone:"+00000001942",district:"Jalmuda",location:"https://maps.app.goo.gl/demo",service:"Deep tissue",duration:90,notes:"<script>unsafe</script>"};
-const row={event_key:id,visit_date:date,visit_time:"17:30:00",therapist:"James",status:"confirmed",quoted_sar:210,payment_state:"pending",booking_details:details};
+const row={updated_at:"2026-12-06T08:00:00.000Z",event_key:id,visit_date:date,visit_time:"17:30:00",therapist:"James",status:"confirmed",quoted_sar:210,payment_state:"pending",booking_details:details};
 function staff(text){return {type:"message.echo",connection:{id:connection},data:{origin:"device",message:{id:"fixture",to:"00000001942",timestamp:new Date().toISOString(),type:"text",text:{body:text}}}}}
 test("only explicit confirmations capture limited details",()=>{
   const x=staff("Your booking is confirmed\n2026-12-07 17:30\nDistrict: Jalmuda\nService: Deep tissue\nDuration: 90 min\nLocation: Maps pin");
-  assert.deepEqual(project(x,identityKey,connection).booking_details,{phone:details.phone,district:details.district,location:"Maps pin",service:details.service,duration:90});
+  assert.deepEqual(project(x,identityKey,connection).booking_details,{phone:details.phone,district:details.district,location:"Maps pin",service:details.service,duration:90,schedule_evidence:{status:"confirmation",review_reasons:[],date:"2026-12-07",time:"17:30",service:details.service,duration:90}});
   assert.equal(project(staff("hello"),identityKey,connection).booking_details,undefined);
   x.type="message.received"; x.data.message.from=x.data.message.to;
   assert.equal(project(x,identityKey,connection).booking_details,undefined);
 });
 test("authenticated calendar, sample, details, edits, and silent webhook",async t=>{
-  const calls=[];const store=async (table,q,o)=>{calls.push({table,q,o});if(o)return null;if(q.includes("select=booking_details"))return [row];if(table==="revive_silent_schedule")return [row];if(q.includes("kind=in."))return [];return [{event_key:id,kind:"confirmation_candidate"}]};
+  const calls=[];const store=async (table,q,o)=>{calls.push({table,q,o});if(o)return o.method==="PATCH"?[{event_key:id}]:null;if(q.includes("select=booking_details"))return [row];if(table==="revive_silent_schedule")return [row];if(q.includes("kind=in."))return [];return [{event_key:id,kind:"confirmation_candidate"}]};
   const srv=createServer(makeHandler({secret,connection,identityKey,cutoff:"2026-01-01",store,dashboardPassword}));
   await new Promise(r=>srv.listen(0,"127.0.0.1",r));t.after(()=>srv.close());
   const url="http://127.0.0.1:"+srv.address().port;
@@ -30,7 +30,11 @@ test("authenticated calendar, sample, details, edits, and silent webhook",async 
   const markup=await live.text();
   assert.match(markup,/Monday,? 7 Dec/);assert.match(markup,/<th scope="col">James<\/th>/);assert.doesNotMatch(markup,/<th scope="col">Daisy<\/th>/);
   for(const s of ["Jalmuda","•••• 1942","210 SAR","Open Maps pin","Deep tissue","90 min","Payment pending","Session / buffer","&lt;script&gt;"])assert.ok(markup.includes(s),s);
-  assert.doesNotMatch(markup,/<script>/);
+  const scripts=[...markup.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(x=>x[1]);
+  assert.equal(scripts.length,1);
+  assert.match(scripts[0],/calendar-filters/);
+  assert.doesNotMatch(markup,/<script>unsafe<\/script>/);
+  assert.ok(live.headers.get("content-security-policy").includes("'sha256-"+createHash("sha256").update(scripts[0]).digest("base64")+"'"));
   const oldsize=calls.length;
   const demo=await fetch(url+"/revive/schedule?preview=1",{headers:hdr});
   assert.match(await demo.text(),/Sample data only/);assert.equal(calls.length,oldsize);
@@ -40,7 +44,7 @@ test("authenticated calendar, sample, details, edits, and silent webhook",async 
   assert.match(fridayHtml,/scope="row">22:30/);
   assert.doesNotMatch(fridayHtml,/scope="row">12:00/);
   assert.doesNotMatch(markup.split("</section>")[0],/scope="row">22:30/);
-  const post=new URLSearchParams({token,id,date,time:"17:30",therapist:"James",status:"confirmed",payment:"paid_verified",quote:"210",district:"Jalmuda",duration:"90"});
+  const post=new URLSearchParams({token,id,version:row.updated_at,date,time:"17:30",therapist:"James",status:"confirmed",payment:"paid_verified",quote:"210",district:"Jalmuda",duration:"90"});
   assert.equal((await fetch(url+"/revive/schedule",{method:"POST",headers:hdr,redirect:"manual",body:post})).status,303);
   assert.equal(JSON.parse(calls.at(-1).o.body).booking_details.duration,90);
   assert.equal(JSON.parse(calls.at(-1).o.body).booking_details.phone,details.phone);
