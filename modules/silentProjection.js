@@ -56,18 +56,32 @@ function knownTherapist(value) {
   const word=arNorm(value).toLowerCase().trim();
   return Object.hasOwn(therapistNames,word)?therapistNames[word]:null;
 }
-function bookingClue(copy,staff) {
-  const txt=arNorm(copy).toLowerCase().trim().replace(/[.!،]+$/,"");
-  if (staff&&/\b(?:not available|unavailable|cancelled|canceled|rescheduled)\b|غير متاح|مو (?:متاح|فاضي)|اعتذر|الغاء|إلغاء/.test(txt)) return {type:"stop"};
-  if (!txt || /[؟?]|\b(?:if|maybe|not|but|instead|was|might)\b|غير متاح|مو متاح|مش متاح|كانت|او\s|لو\s|ممكن\s|ما (?:هي |هو )?متاح/.test(txt)) return null;
-  const assigned=staff && txt.match(/^(?:you(?:'ll| will) (?:have|receive|be seen by)|your therapist (?:will be|is)|we(?:'ve| have) assigned|بيجيك|بتجيك|راح تجيك|راح يجيك|حجزناك مع|تم الحجز مع|موعدك مع|الاخصائيه بتكون|الاخصائي بيكون)\s+([\p{L}]+)$/u);
-  const available=staff && txt.match(/^(?:(?:yes|ايه|ايوه|نعم|تمام)[،,\s]+)?([\p{L}]+)\s+(?:is available|متاحه?|فاضيه?)$/u);
-  const requested=!staff && txt.match(/^(?:(?:i (?:want|choose|would like)|ابغى|ابي|ابغا|اختار)\s+)([\p{L}]+)$/u);
-  const therapist=knownTherapist(assigned?.[1]??available?.[1]??requested?.[1]??"");
-  if(therapist) return {type:assigned?"assigned":available?"available":"requested",therapist};
-  return null;
+function bookingClue(copy,staff,occurred) {
+  const txt=arNorm(copy).toLowerCase().trim().replace(/[.!،؟?]+$/,"").trim();
+  const uncertain=/\b(?:if|maybe|not|but|instead|was|might)\b|غير متاح|مو متاح|مش متاح|كانت|او\s|لو\s|ممكن\s|ما (?:هي |هو )?متاح/;
+  if (staff) {
+    if (/^(?:لا|no)[\s،,!]*$|\b(?:not available|unavailable|cancelled|canceled|rescheduled|(?:can'?t|cannot) (?:make|do))\b|غير متاح|(?:مو|مش|ما (?:هي |هو )?)(?:\s*)(?:متاح|فاضي)|ما (?:تقدر|يقدر)|اعتذر|الغاء/.test(txt)) return {type:"stop"};
+    if (!txt||/[؟?]/.test(copy)||uncertain.test(txt)) return null;
+    const assigned=txt.match(/^(?:you(?:'ll| will) (?:have|receive|be seen by)|your therapist (?:will be|is)|we(?:'ve| have) assigned|بيجيك|بتجيك|راح تجيك|راح يجيك|حجزناك مع|تم الحجز مع|موعدك مع|الاخصائيه بتكون|الاخصائي بيكون)\s+([\p{L}]+)$/u);
+    const available=txt.match(/^(?:(?:yes|ايه|ايوه|ايوا|نعم|تمام)[،,\s]+)?([\p{L}]+)\s+(?:is available|متاحه?|فاضيه?)$/u);
+    const named=knownTherapist(assigned?.[1]??available?.[1]??"");
+    if(named) return {type:assigned?"assigned":"available",therapist:named};
+    if (/^(?:(?:yes|ok(?:ay)?|sure|ايه|ايوه|ايوا|نعم|تمام|اوكي|ابشري?|اوك)(?:[،,\s]+(?:(?:she|he)(?:'s| is) available|متاحه?|فاضيه?))?(?:\s*👍[🏻-🏿]?)?|(?:she|he)(?:'s| is) available|متاحه?|فاضيه?|👍[🏻-🏿]?)$/u.test(txt)) return {type:"ack"};
+    return null;
+  }
+  if(!txt||uncertain.test(txt)) return null;
+  const head=txt.match(/^(?:(?:i (?:want|choose|would like)|(?:can i (?:book|get|have)|i would like to book)(?: with)?|is|ابغى|ابي|ابغا|اختار|عندكم|هل)\s+)?([\p{L}]+)(.*)$/u);
+  const therapist=knownTherapist(head?.[1]??"");
+  if(!therapist) return null;
+  const tail=(head?.[2]??"").trim().replace(/^(?:available|متاحه?|فاضيه?)(?:\s+|$)/,"");
+  const timing=tail.match(/^(?:(?:at|for|على|الساعه)\s+)?(\d{1,2}(?::[0-5]\d)?(?:\s*(?:am|pm|مساء|صباحا?|م|ص))?)?(?:\s*(today|tomorrow|اليوم|بكره|بكرا))?$/u);
+  if(!timing) return null;
+  const [,clock,relative]=timing;
+  const localDay=relative?new Date(+occurred+(3+(/^(?:tomorrow|بكره|بكرا)$/.test(relative)?24:0))*3600000).toISOString().slice(0,10):null;
+  const visitTime=clock?localBookingTime(clock,false)??localBookingTime(clock,true):null;
+  if(clock&&!visitTime) return null;
+  return {type:"requested",therapist,...(visitTime?{time:visitTime}:{}),...(localDay?{date:localDay}:{})};
 }
-
 export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   if (!key || !connection || event.connection?.id !== connection) return null;
   const m = event.data?.message;
@@ -121,7 +135,7 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   // Only retain operational fields from a staff confirmation, not the transcript or any receipt.
   const booking = {};
   if(m.type==="text" && !dispatchRecipient && kind!=="confirmation_candidate" && !confirmed && !changed && !cancelled) {
-    const clue=bookingClue(copy,staff);
+    const clue=bookingClue(copy,staff,time);
     if(clue) booking.assignment_clue=clue;
   }
   if(dispatchRecipient && dispatchRole && bookedDate && bookedTime && !changed && !cancelled) {
@@ -133,6 +147,7 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
     }
   }
   if (kind === "confirmation_candidate") {
+    if (/\b(?:not available|unavailable)\b|غير متاح|مو\s+متاح|مش\s+متاح|ما\s+(?:هي\s+|هو\s+)?متاح/.test(arNorm(copy).toLowerCase())) booking.assignment_blocked=true;
     booking.phone = "+"+digits;
     const therapist=field(copy,["الاخصائي","الاخصائيه","المعالج","المعالجه","اسم الاخصائي","اسم الاخصائيه","therapist","assigned therapist"]);
     const known=knownTherapist(therapist);

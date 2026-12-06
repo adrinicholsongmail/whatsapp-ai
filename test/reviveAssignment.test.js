@@ -33,7 +33,7 @@ test("production SQL: confirmation, exact matching, late dispatch, conflict, ove
     await db.exec("create role anon; create role authenticated; create role service_role;");
     await db.exec(fs.readFileSync(new URL("../migrations/20261204_revive_silent_observer.sql",import.meta.url),"utf8"));
     await db.exec("alter table revive_silent_events add column booking_details jsonb; alter table revive_silent_schedule add column booking_details jsonb;");
-    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql","20261206_revive_contextual_ack.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
     const write=(role,recipient,copy,minute)=>{
       const row=session(role,recipient,copy,minute);
       const k=Object.keys(row);
@@ -70,5 +70,39 @@ test("production SQL: confirmation, exact matching, late dispatch, conflict, ove
     await write("staff",customer,final("22:00"),19);
     assert.equal((await person("22:00"))[0].therapist,"Unassigned");
     assert.match((await person("22:00"))[0].booking_details.assignment_note,/disagree/);
+
+    await write("customer","+966500000121","Is Daisy available at 3 pm today?",21);
+    await write("staff","+966500000121","👍🏻",22);
+    await write("staff","+966500000121",final("15:15"),23);
+    assert.equal((await person("15:15"))[0].therapist,"Unassigned");
+    await write("customer","+966500000122","Is Daisy available at 4 pm today?",24);
+    await write("staff","+966500000122","Okay",25);
+    await write("staff","+966500000122",final("16:00"),26);
+    assert.equal((await person("16:00"))[0].therapist,"Daisy");
+    await write("customer","+966500000123","ديزي متاحة الساعة 4:30؟",27);
+    await write("staff","+966500000123","👍",28);
+    await write("staff","+966500000123","لا، مو متاحة",29);
+    await write("staff","+966500000123",final("16:30"),30);
+    assert.equal((await person("16:30"))[0].therapist,"Unassigned");
+    await write("customer","+966500000124","Is Daisy available at 5 pm?",31);
+    await write("staff","+966500000124",final("17:00"),32);
+    assert.equal((await person("17:00"))[0].therapist,"Unassigned");
+    await write("customer","+966500000125","Is Daisy available at 5:30 pm?",33);
+    await write("customer","+966500000125","Can I transfer the payment?",34);
+    await write("staff","+966500000125","Yes",35);
+    await write("staff","+966500000125",final("17:30"),36);
+    assert.equal((await person("17:30"))[0].therapist,"Unassigned");
+    await write("customer","+966500000126","Is Daisy available at 6 pm?",37);
+    await write("staff","+966500000126","Yes, she's available",38);
+    await write("staff","+966500000126",final("18:00"),39);
+    assert.equal((await person("18:00"))[0].therapist,"Daisy");
+    await write("customer","+966500000127","Is Daisy available at 6:30 pm?",40);
+    await write("staff","+966500000127","👍",41);
+    await write("staff","+966500000127",final("18:30"),42);
+    assert.equal((await person("18:30"))[0].therapist,"Daisy");
+    await write("customer","+966500000128","Is Daisy available at 7 pm?",43);
+    await write("staff","+966500000128","Okay",44);
+    await write("staff","+966500000128",final("19:00")+"\nBut Daisy is not available",45);
+    assert.equal((await person("19:00"))[0].therapist,"Unassigned");
   } finally { await db.close(); }
 });
