@@ -118,7 +118,7 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
           ["Quoted price",r.quoted_sar==null?"":String(r.quoted_sar)+" SAR"],["Payment",payment],["Notes",d.notes]];
         return '<details class="card '+status+'"'+(unassigned&&selected==="unassigned"?' open':'')+'><summary><strong>'+label+'</strong>'+(note?'<small>'+esc(note)+'</small>':'')+
           '</summary><dl>'+lines.map(([k,v,html])=>'<dt>'+k+'</dt><dd>'+(v?(html?v:esc(v)):'Not recorded')+'</dd>').join("")+
-          '</dl>'+(!demo?'<details class="edit"><summary>'+(unassigned?'Assign therapist':'Edit booking')+'</summary>'+bookingForm(r,token)+'</details>':'')+'</details>';
+          '</dl>'+(d.assignment_note?'<small class="conflict">'+esc(d.assignment_note)+'</small>':'')+(!demo?'<details class="edit"><summary>'+(unassigned?'Assign therapist':'Edit booking')+'</summary>'+bookingForm(r,token)+'</details>':'')+'</details>';
       }).join("");
       return '<td>'+ (conflicts?'<strong class="conflict">Double-booked start</strong>':'')+cards+'</td>';
     }).join("")+'</tr>').join("");
@@ -147,7 +147,7 @@ export function makeStore(base,key) {
     return r.status===204||options.method==="POST" ? null : r.json();
   };
 }
-export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone}) {
+export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones}) {
   if (!secret || !connection || !identityKey || !Number.isFinite(Date.parse(cutoff))) throw Error("observer configuration missing");
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
@@ -169,7 +169,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         if (!validSignature(raw,req.headers,secret)) return send(403);
         let event;
         try { event=JSON.parse(raw); } catch { return send(400); }
-        const row=project(event ?? {},identityKey,connection,driverPhone);
+        const row=project(event ?? {},identityKey,connection,driverPhone,dispatchPhones);
         if (row && Date.parse(row.occurred_at)>=Date.parse(cutoff)) {
           await store("revive_silent_events","?on_conflict=event_key",{
             method:"POST", headers:{Prefer:"resolution=ignore-duplicates,return=minimal"}, body:JSON.stringify(row)
@@ -210,7 +210,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             if(!details) return send(400);
             const [prior]=await store("revive_silent_schedule",`?select=booking_details&event_key=eq.${id}&limit=1`);
             if (!prior) return send(404);
-            data={event_key:id,visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,booking_details:{...prior?.booking_details,...details},updated_at:new Date().toISOString()};
+            data={event_key:id,visit_date:date,visit_time:time,therapist,status,quoted_sar:q?Number(q):null,payment_state:payment,booking_details:{...prior?.booking_details,...details,assignment_source:"manual",assignment_note:null},updated_at:new Date().toISOString()};
           }
           await store(table,"?on_conflict="+conflict,{method:"POST",headers:{Prefer:"resolution=merge-duplicates,return=minimal"},body:JSON.stringify(data)});
           return redirect(url.pathname);
@@ -261,7 +261,7 @@ export function serve(env=process.env) {
   return createServer(makeHandler({
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
-    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.DRIVER_WHATSAPP, store
+    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.DRIVER_WHATSAPP, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandra:env.REVIVE_DISPATCH_SANDRA}, store
   })).listen(Number(env.PORT || 3000));
 }
 

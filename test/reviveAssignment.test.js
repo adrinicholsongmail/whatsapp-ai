@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {project} from "../modules/silentProjection.js";
+import fs from "node:fs";
+let nr=0;
+const customer="+966500000100", driver="+966500000200", daisy="+966500000300";
+const date="2026-12-06", tick=(minute)=>date+"T10:"+String(minute).padStart(2,"0")+":00Z";
+const session=(role,recipient,copy,minute)=>project({
+  id:"fixture-"+(++nr),type:role==="staff"?"message.echo":"message.received",
+  connection:{id:"pilot"},data:{origin:"device",message:{type:"text",timestamp:tick(minute),
+  [role==="staff"?"to":"from"]:recipient,text:{body:copy}}}
+},"synthetic-key","pilot",driver,{Daisy:daisy});
+const final=(hour)=>"Your appointment is scheduled.\nDate: "+date+"\nTime: "+hour;
+const notice=(hour,phone="0500000100",name="Daisy")=>"Bookings today\nDate: "+date+"\nTime: "+hour+"\nClient phone: "+phone+"\nTherapist: "+name;
+test("structured evidence distinguishes requested, accepted, explicit, negated and dispatch",()=>{
+  assert.deepEqual(session("customer",customer,"أبغى ديزي",1).booking_details.assignment_clue,{type:"requested",therapist:"Daisy"});
+  assert.deepEqual(session("staff",customer,"ايوه ديزي متاحة",2).booking_details.assignment_clue,{type:"available",therapist:"Daisy"});
+  assert.deepEqual(session("staff",customer,"بتجيك جيني",3).booking_details.assignment_clue,{type:"assigned",therapist:"Jenalyn"});
+  assert.deepEqual(session("staff",customer,"Daisy is not available",4).booking_details.assignment_clue,{type:"stop"});
+  assert.equal(session("staff",customer,"Daisy is available?",4).booking_details,undefined);
+  const ref=session("customer",customer,"hello",1).client_ref;
+  const dispatch=session("staff",daisy,notice("15:00"),5);
+  assert.deepEqual(dispatch.booking_details.dispatch_clue,{client_ref:ref,role:"therapist",therapist:"Daisy",date,time:"15:00"});
+  assert.equal(JSON.stringify(dispatch).includes("0500000100"),false);
+  assert.equal(session("staff",daisy,notice("15:00","0500000100","Sandra"),5).booking_details,undefined);
+  assert.equal(session("staff","+966500000400",final("15:00")+"\nClient phone: 0500000100",5).kind,"staff_activity");
+  assert.equal(session("staff",driver,notice("15:00"),5).booking_details.dispatch_clue.role,"driver");
+});
+test("production SQL: confirmation, exact matching, late dispatch, conflict, overlap and no duplicates",{skip:!process.env.REVIVE_TEST_PGLITE},async()=>{
+  const {PGlite}=await import(process.env.REVIVE_TEST_PGLITE);
+  const db=new PGlite();
+  try {
+    await db.exec("create role anon; create role authenticated; create role service_role;");
+    await db.exec(fs.readFileSync(new URL("../migrations/20261204_revive_silent_observer.sql",import.meta.url),"utf8"));
+    await db.exec("alter table revive_silent_events add column booking_details jsonb; alter table revive_silent_schedule add column booking_details jsonb;");
+    for(const file of ["20261206_revive_auto_schedule.sql","20261206_revive_assignment_evidence.sql"]) await db.exec(fs.readFileSync(new URL("../migrations/"+file,import.meta.url),"utf8"));
+    const write=(role,recipient,copy,minute)=>{
+      const row=session(role,recipient,copy,minute);
+      const k=Object.keys(row);
+      return db.query("insert into revive_silent_events("+k.join(",")+") values("+k.map((_,i)=>"$"+(i+1)).join(",")+")",Object.values(row));
+    };
+    const person=async(hour)=>(await db.query("select therapist,booking_details from revive_silent_schedule where visit_time=$1 order by event_key",[hour])).rows;
+    await write("customer",customer,"أبغى ديزي",1);
+    await write("staff",customer,final("15:00"),3);
+    assert.equal((await person("15:00"))[0].therapist,"Unassigned");
+    await write("staff",driver,notice("15:00"),4);
+    assert.equal((await person("15:00"))[0].therapist,"Unassigned");
+    await write("staff",daisy,notice("15:00","0500000144"),5);
+    assert.equal((await person("15:00"))[0].therapist,"Unassigned");
+    await write("staff",daisy,notice("15:00"),6);
+    assert.equal((await person("15:00"))[0].therapist,"Daisy");
+    assert.equal((await person("15:00"))[0].booking_details.driver_crosscheck,true);
+    await write("staff",driver,notice("15:00","0500000100","Sandra"),7);
+    assert.equal((await person("15:00"))[0].therapist,"Daisy");
+    assert.match((await person("15:00"))[0].booking_details.assignment_note,/disagree/);
+    await write("staff",customer,final("15:00"),8);
+    assert.equal((await person("15:00")).length,1);
+    await write("customer",customer,"I want Daisy",10);
+    await write("staff",customer,"Daisy is available",11);
+    await write("staff",customer,final("20:00"),12);
+    assert.equal((await person("20:00"))[0].therapist,"Daisy");
+    await write("staff","+966500000111","you'll have Daisy",13);
+    await write("staff","+966500000111",final("20:00"),14);
+    assert.deepEqual((await person("20:00")).map(x=>x.therapist).sort(),["Daisy","Unassigned"]);
+    await write("staff",customer,"بتجيك جيني",15);
+    await write("staff",customer,final("21:00"),16);
+    assert.equal((await person("21:00"))[0].therapist,"Jenalyn");
+    await write("staff",customer,"Your therapist will be Sandra",17);
+    await write("staff",customer,"Your therapist will be Daisy",18);
+    await write("staff",customer,final("22:00"),19);
+    assert.equal((await person("22:00"))[0].therapist,"Unassigned");
+    assert.match((await person("22:00"))[0].booking_details.assignment_note,/disagree/);
+  } finally { await db.close(); }
+});

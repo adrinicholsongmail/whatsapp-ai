@@ -10,7 +10,7 @@ function isoDate(v) {
 const arNorm=s=>s.normalize("NFKC").replace(/[\u064b-\u065f\u0670ـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه");
 const monthKeys=["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
 const therapistNames = Object.freeze({
-  james:"James","جيمس":"James",daisy:"Daisy","ديزي":"Daisy",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn",
+  james:"James","جيمس":"James",daisy:"Daisy","ديزي":"Daisy",jenny:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn",
   sandra:"Sandra",sandray:"Sandra","ساندرا":"Sandra","ساندري":"Sandra"
 });
 const weekdayKeys=["الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه","السبت"];
@@ -50,7 +50,25 @@ function localBookingTime(value, friday) {
   const hm=String(h).padStart(2,"0")+":"+(m[2]??"00");
   return hm>=(friday?"14:00":"12:00")&&hm<=(friday?"22:30":"22:00")?hm:null;
 }
-export function project(event,key,connection,driverPhone) {
+
+const phoneDigits = x => String(x??"").trim().replace(/^whatsapp:/i,"").replace(/[\s()+-]/g,"");
+function knownTherapist(value) {
+  const word=arNorm(value).toLowerCase().trim();
+  return Object.hasOwn(therapistNames,word)?therapistNames[word]:null;
+}
+function bookingClue(copy,staff) {
+  const txt=arNorm(copy).toLowerCase().trim().replace(/[.!،]+$/,"");
+  if (staff&&/\b(?:not available|unavailable|cancelled|canceled|rescheduled)\b|غير متاح|مو (?:متاح|فاضي)|اعتذر|الغاء|إلغاء/.test(txt)) return {type:"stop"};
+  if (!txt || /[؟?]|\b(?:if|maybe|not|but|instead|was|might)\b|غير متاح|مو متاح|مش متاح|كانت|او\s|لو\s|ممكن\s|ما (?:هي |هو )?متاح/.test(txt)) return null;
+  const assigned=staff && txt.match(/^(?:you(?:'ll| will) (?:have|receive|be seen by)|your therapist (?:will be|is)|we(?:'ve| have) assigned|بيجيك|بتجيك|راح تجيك|راح يجيك|حجزناك مع|تم الحجز مع|موعدك مع|الاخصائيه بتكون|الاخصائي بيكون)\s+([\p{L}]+)$/u);
+  const available=staff && txt.match(/^(?:(?:yes|ايه|ايوه|نعم|تمام)[،,\s]+)?([\p{L}]+)\s+(?:is available|متاحه?|فاضيه?)$/u);
+  const requested=!staff && txt.match(/^(?:(?:i (?:want|choose|would like)|ابغى|ابي|ابغا|اختار)\s+)([\p{L}]+)$/u);
+  const therapist=knownTherapist(assigned?.[1]??available?.[1]??requested?.[1]??"");
+  if(therapist) return {type:assigned?"assigned":available?"available":"requested",therapist};
+  return null;
+}
+
+export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   if (!key || !connection || event.connection?.id !== connection) return null;
   const m = event.data?.message;
   const inbound = event.type === "message.received";
@@ -63,7 +81,15 @@ export function project(event,key,connection,driverPhone) {
   if (!rawId || !/^\d{8,15}$/.test(digits) || !Number.isFinite(+time)) return null;
   const copy = normalize(String(m.type === "text" ? m.text?.body ?? "" : "").slice(0,4000));
   const driver = String(driverPhone || "").replace(/^whatsapp:/i,"").replace(/[^0-9]/g,"");
-  const driverCopy = staff && !!driver && digits === driver;
+  const localToInternational=p=>/^05\d{8}$/.test(p)?"966"+p.slice(1):p;
+  const driverCopy = staff && !!driver && digits === localToInternational(driver);
+  const staffRecipients = staff?["James","Daisy","Jenalyn","Sandra"].filter(name=>{
+    const phone=phoneDigits(dispatchPhones?.[name]);
+    return /^\d{8,15}$/.test(phone)&&digits===localToInternational(phone);
+  }):[];
+  const labelledCustomer=localToInternational(phoneDigits(field(copy,["client phone","customer phone","رقم العميل","رقم العميله","رقم الجوال"])));
+  const dispatchRecipient=staff&&(driverCopy||staffRecipients.length>0||(/^\d{8,15}$/.test(labelledCustomer)&&labelledCustomer!==digits));
+  const dispatchRole=driverCopy&&staffRecipients.length===0?"driver":!driverCopy&&staffRecipients.length===1?"therapist":null;
   const receipt = inbound && /^(image|document)$/.test(m.type);
   const dateMatches = [...new Set(copy.match(/\b20\d{2}-\d\d-\d\d\b/g) ?? [])];
   const times = [...new Set([...copy.matchAll(/\b([01]?\d|2[0-3]):([0-5]\d)\s*(am|pm|ص|م)?(?=$|[^\w])/gi)].map(([,h,m,a]) => {
@@ -88,16 +114,28 @@ export function project(event,key,connection,driverPhone) {
   if (staff) {
     if (cancelled || changed || confirmed) kind = "schedule_review";
     const conditional = /\b(?:once|if) (?:your |the )?(?:booking|appointment)\b|اذا (?:تم |تاكد)|في حال/.test(arNorm(copy).toLowerCase());
-    if (confirmed && !conditional && !driverCopy && !cancelled && !changed && bookedDate && bookedTime) kind = "confirmation_candidate";
-    if(driverCopy) kind = "staff_activity";
-    if (!driverCopy && kind === "staff_activity" && quotes.length) kind = "quote_review";
+    if (confirmed && !conditional && !dispatchRecipient && !cancelled && !changed && bookedDate && bookedTime) kind = "confirmation_candidate";
+    if(dispatchRecipient) kind = "staff_activity";
+    if (!dispatchRecipient && kind === "staff_activity" && quotes.length) kind = "quote_review";
   }
   // Only retain operational fields from a staff confirmation, not the transcript or any receipt.
   const booking = {};
+  if(m.type==="text" && !dispatchRecipient && kind!=="confirmation_candidate" && !confirmed && !changed && !cancelled) {
+    const clue=bookingClue(copy,staff);
+    if(clue) booking.assignment_clue=clue;
+  }
+  if(dispatchRecipient && dispatchRole && bookedDate && bookedTime && !changed && !cancelled) {
+    const customer=labelledCustomer;
+    const name=knownTherapist(field(copy,["therapist","assigned therapist","الاخصائي","الاخصائيه","المعالج","المعالجه"]));
+    const assignee=dispatchRole==="therapist"?staffRecipients[0]:name;
+    if(/^\d{8,15}$/.test(customer)&&customer!==digits&&assignee&&(!name||name===assignee)) {
+      booking.dispatch_clue={role:dispatchRole,therapist:assignee,client_ref:tag(key,"client",customer).slice(0,20),date:bookedDate,time:bookedTime};
+    }
+  }
   if (kind === "confirmation_candidate") {
     booking.phone = "+"+digits;
     const therapist=field(copy,["الاخصائي","الاخصائيه","المعالج","المعالجه","اسم الاخصائي","اسم الاخصائيه","therapist","assigned therapist"]);
-    const known=Object.hasOwn(therapistNames,therapist.toLowerCase())?therapistNames[therapist.toLowerCase()]:null;
+    const known=knownTherapist(therapist);
     if(known) booking.therapist=known;
     for (const [k, pattern, max] of [
       ["district",/^(?:neighbou?rhood|district|الحي)\s*[:：]\s*(.+)$/im,80],
@@ -120,10 +158,10 @@ export function project(event,key,connection,driverPhone) {
     if(durations.length===1&&+durations[0][1]>=15&&+durations[0][1]<=360) booking.duration=+durations[0][1];
   }
   return { event_key:tag(key,"event",String(rawId)), client_ref:tag(key,"client",digits).slice(0,20), occurred_at:time.toISOString(),
-    ...(kind==="confirmation_candidate"?{booking_details:booking}:{}),
+    ...(Object.keys(booking).length?{booking_details:booking}:{}),
     direction:staff?"staff":"customer", kind, media_type:m.type, quoted_sar:quoted,
     ...(inbound && m.type==="text" ? faqIntent(copy) ?? {} : {}),
-    staff_example:staff && m.type==="text" ? safeStaffExample(copy) : null,
+    staff_example:staff && !dispatchRecipient && m.type==="text" ? safeStaffExample(copy) : null,
     visit_date:kind==="confirmation_candidate"?bookedDate:null,
     visit_time:kind==="confirmation_candidate"?bookedTime:null };
 }
