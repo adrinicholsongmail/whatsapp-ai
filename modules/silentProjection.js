@@ -36,6 +36,10 @@ function operativeConfirmation(copy) {
 function localBookingDate(value, occurred) {
   const v=value.trim().replace(/\*/g,"").trim();
   if(isoDate(v)) return v;
+  if(/^(?:today|tomorrow|اليوم|بكره|بكرا|غدا)$/i.test(v)) {
+    const tomorrow=/^(?:tomorrow|بكره|بكرا|غدا)$/i.test(v);
+    return new Date(+occurred+(tomorrow?27:3)*3600000).toISOString().slice(0,10);
+  }
   const match=v.match(/^(?:(الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمعه|السبت)\s*)?(\d{1,2})\s*([\u0600-\u06ff]+)(?:\s+(\d{4}))?$/);
   if(!match) return null;
   const [,weekday,day,month,year]=match;
@@ -225,10 +229,10 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   const friday=!!bookedDate&&new Date(bookedDate+"T12:00:00Z").getUTCDay()===5;
   const timeCandidate=hourLine?localBookingTime(hourLine,friday):times.length===1?times[0]:null;
   const bookedTime=friday&&timeCandidate&&(timeCandidate<"14:00"||timeCandidate>"22:30")?null:timeCandidate;
+  const conditional = /\b(?:once|if) (?:your |the )?(?:booking|appointment)\b|اذا (?:تم |تاكد)|في حال(?![\p{L}])/u.test(arNorm(operative).toLowerCase());
   let kind = staff ? "staff_activity" : receipt ? "media_review" : "customer_activity";
   if (staff) {
     if (cancelled || changed || confirmed) kind = "schedule_review";
-    const conditional = /\b(?:once|if) (?:your |the )?(?:booking|appointment)\b|اذا (?:تم |تاكد)|في حال(?![\p{L}])/u.test(arNorm(operative).toLowerCase());
     if (confirmed && !conditional && !dispatchRecipient && !cancelled && !changed && bookedDate && bookedTime) kind = "confirmation_candidate";
     if(dispatchRecipient) kind = "staff_activity";
     if (!dispatchRecipient && kind === "staff_activity" && quotes.length) kind = "quote_review";
@@ -259,6 +263,34 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   if(dispatchRecipient && dispatchRole && m.type==="text" && !booking.dispatch_clue) {
     const entries=dispatchBatch(copy,dispatchRole,staffRecipients[0],time,key,digits);
     if(entries.length) booking.dispatch_entries=entries;
+  }
+  // Save booking evidence independently of calendar eligibility. No raw transcript or receipt payload.
+  if (staff && m.type==="text" && !dispatchRecipient && (confirmed || changed || cancelled || kind==="reschedule_confirmed")) {
+    const therapist=knownTherapist(field(operative,["الاخصائي","الاخصائيه","المعالج","المعالجه","اسم الاخصائي","اسم الاخصائيه","therapist","assigned therapist"]));
+    const service=field(operative,["نوع المساج","نوع الخدمه","service"]);
+    const duration=field(operative,["المده","مده الجلسه","duration"]).match(/^(\d{2,3})\s*(?:دقيقه|دقائق|min(?:utes?)?)?$/i)?.[1];
+    const serviceCohort=field(operative,["الخدمه","service for"]);
+    const compactDate=dayLine.trim().replace(/\*/g,"").trim().toLowerCase();
+    const compactTime=hourLine.trim().replace(/\*/g,"").trim().toLowerCase();
+    const dateLabel=/^(?:20\d{2}-\d\d-\d\d|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|today|tomorrow|اليوم|بكره|بكرا|غدا|monday|tuesday|wednesday|thursday|friday|saturday|sunday|الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمعه|السبت)$/i.test(compactDate)?compactDate:null;
+    const timeLabel=/^\d{1,2}(?::[0-5]\d)?\s*(?:am|pm|صباحا?|مساء?|ص|م)?$/i.test(compactTime)?compactTime:null;
+    booking.schedule_evidence={
+      status:cancelled?"cancellation":changed||kind==="reschedule_confirmed"?"reschedule":"confirmation",
+      review_reasons:kind==="confirmation_candidate"?[]:[
+        ...(conditional?["conditional"]:[]),...(!bookedDate&&!change?.date?["unresolved_date"]:[]),
+        ...(!bookedTime&&!change?.time?["unresolved_time"]:[]),
+        ...(cancelled?["cancellation"]:changed||kind==="reschedule_confirmed"?["reschedule"]:[])
+      ],
+      ...(bookedDate||change?.date?{date:bookedDate||change.date}:{}),
+      ...(bookedTime||change?.time?{time:bookedTime||change.time}:{}),
+      ...(!bookedDate&&dateLabel?{date_label:dateLabel}:{}),
+      ...(!bookedTime&&timeLabel?{time_label:timeLabel}:{}),
+      ...(therapist?{therapist}:{}),
+      ...(/^(?:نساء|رجال|نسائي|رجالي|women|men)$/i.test(serviceCohort)?{service_cohort:serviceCohort}:{}),
+      ...(service&&service.length<=100?{service}:{}),
+      ...(duration&&+duration>=15&&+duration<=360?{duration:+duration}:{}),
+      ...(quoted!==null?{quoted_sar:quoted}:{})
+    };
   }
   if (kind === "confirmation_candidate") {
     if (/\b(?:not available|unavailable)\b|غير متاح|مو\s+متاح|مش\s+متاح|ما\s+(?:هي\s+|هو\s+)?متاح/.test(arNorm(copy).toLowerCase())) booking.assignment_blocked=true;
