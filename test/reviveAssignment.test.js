@@ -161,7 +161,7 @@ test("calendar lets authorized staff reassign, change the slot and change the se
  const request=(ver)=>fetch(url+"/revive/schedule",{method:"POST",headers:{authorization},redirect:"manual",
    body:new URLSearchParams({id,token,date:"2026-12-07",time:"16:15",therapist:"Jenalyn",status:"confirmed",payment:"pending",service:"Deep tissue",version:ver})});
  const html=await (await fetch(url+"/revive/schedule?date="+date,{headers:{authorization}})).text();
- assert.match(html,/Edit or reschedule/);assert.match(html,/name="version"/);assert.match(html,/Sandry/);assert.match(html,/Jennalyn/);
+ assert.match(html,/Edit or reschedule/);assert.match(html,/name="version"/);assert.match(html,/Sandre/);assert.match(html,/Jennalyn/);
  const monday=await (await fetch(url+"/revive/schedule?date=2026-12-07",{headers:{authorization}})).text();
  assert.match(monday,/Daisy<br><small>Usual day off/);assert.match(monday,/James<br><small>Usual day off/);
  assert.equal((await request("2026-12-05T07:00:00Z")).status,409);

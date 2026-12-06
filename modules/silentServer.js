@@ -81,7 +81,7 @@ const staffKey = name => {
   const n = String(name ?? "").trim().toLowerCase();
   return ["sandre","sandry","sandray"].includes(n) ? "sandra" : n==="jennalyn"?"jenalyn":n;
 };
-const staffLabel=name=>({sandra:"Sandry",jenalyn:"Jennalyn"}[staffKey(name)]??name);
+const staffLabel=name=>({sandra:"Sandre",jenalyn:"Jennalyn"}[staffKey(name)]??name);
 const regularDayOff={daisy:1,james:1,jenalyn:2,sandra:2};
 function scheduleGrid(date, days, rows, staffFilter, token, demo) {
   const staff=new Map(roster.map(n=>[staffKey(n),staffLabel(n)]));
