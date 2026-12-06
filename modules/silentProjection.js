@@ -11,7 +11,7 @@ const arNorm=s=>s.normalize("NFKC").replace(/[\u064b-\u065f\u0670ـ]/g,"").repla
 const monthKeys=["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
 const therapistNames = Object.freeze({
   james:"James","جيمس":"James","جيمز":"James",daisy:"Daisy",daisey:"Daisy",dazy:"Daisy","ديزي":"Daisy","دايزي":"Daisy","داييسي":"Daisy",jennalyn:"Jenalyn",jenny:"Jenalyn",jen:"Jenalyn",jeanie:"Jenalyn",jeannie:"Jenalyn",jennie:"Jenalyn",genie:"Jenalyn",janelle:"Jenalyn",jenelyn:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn","جني":"Jenalyn","جينلين":"Jenalyn","جنالين":"Jenalyn","جينيلين":"Jenalyn","جينيلن":"Jenalyn","جانيلين":"Jenalyn",
-  sandra:"Sandra",sandray:"Sandra",sandry:"Sandra",sandre:"Sandra",sander:"Sandra","ساندرا":"Sandra","ساندري":"Sandra","ساندر":"Sandra","ساندريه":"Sandra"
+  sandra:"Sandre",sandray:"Sandre",sandry:"Sandre",sandre:"Sandre",sander:"Sandre","ساندرا":"Sandre","ساندري":"Sandre","ساندر":"Sandre","ساندريه":"Sandre"
 });
 const weekdayKeys=["الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه","السبت"];
 function field(copy, labels) {
@@ -201,7 +201,7 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   const driver = String(driverPhone || "").replace(/^whatsapp:/i,"").replace(/[^0-9]/g,"");
   const localToInternational=p=>/^05\d{8}$/.test(p)?"966"+p.slice(1):p;
   const driverCopy = staff && !!driver && digits === localToInternational(driver);
-  const staffRecipients = staff?["James","Daisy","Jenalyn","Sandra"].filter(name=>{
+  const staffRecipients = staff?["James","Daisy","Jenalyn","Sandre"].filter(name=>{
     const phone=phoneDigits(dispatchPhones?.[name]);
     return /^\d{8,15}$/.test(phone)&&digits===localToInternational(phone);
   }):[];

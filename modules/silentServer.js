@@ -77,13 +77,13 @@ function bookingForm({event_key,visit_date,visit_time,therapist,quoted_sar,statu
     '<label>Payment <select name="payment">'+Object.entries(payLabels).map(([k,v])=>'<option value="'+k+'"'+(k===payment_state?' selected':'')+'>'+v+'</option>').join("")+'</select></label>'+
     detailsFields(booking_details)+'<button>'+(status==="confirmed"&&staffKey(therapist)==="unassigned"?'Save therapist':'Save changes')+'</button></form>';
 }
-const roster = ["Daisy","James","Jenalyn","Sandra","Unassigned"];
+const roster = ["Daisy","James","Jenalyn","Sandre","Unassigned"];
 const staffKey = name => {
   const n = String(name ?? "").trim().toLowerCase();
-  return ["sandre","sandry","sandray"].includes(n) ? "sandra" : n==="jennalyn"?"jenalyn":n;
+  return ["sandra","sandry","sandray","sander"].includes(n) ? "sandre" : n==="jennalyn"?"jenalyn":n;
 };
-const staffLabel=name=>({sandra:"Sandre",jenalyn:"Jennalyn"}[staffKey(name)]??name);
-const regularDayOff={daisy:1,james:1,jenalyn:2,sandra:2};
+const staffLabel=name=>({sandre:"Sandre",jenalyn:"Jennalyn"}[staffKey(name)]??name);
+const regularDayOff={daisy:1,james:1,jenalyn:2,sandre:2};
 const calendarFilterScript="const filterForm=document.getElementById(\"calendar-filters\");\nif(filterForm&&typeof filterForm.requestSubmit===\"function\"){\n  const autoFields=new Set([\"date\",\"days\",\"therapist\"]);\n  filterForm.addEventListener(\"change\",event=>{\n    const field=event.target;\n    if(!autoFields.has(field.name)||!field.value&&field.name!==\"therapist\"||!filterForm.checkValidity()) return;\n    if(field.name===\"date\"&&!/^20\\d\\d-\\d\\d-\\d\\d$/.test(field.value))return;\n    filterForm.requestSubmit();\n  });\n  filterForm.querySelector(\"button[type=submit]\").hidden=true;\n}";
 const calendarFilterHash=createHash("sha256").update(calendarFilterScript).digest("base64");
 function scheduleGrid(date, days, rows, staffFilter, token, demo) {
@@ -186,7 +186,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             const internal=[driverPhone,...Object.values(dispatchPhones??{})].map(canonicalPhone).filter(Boolean);
             if(!internal.includes(canonicalPhone(event.data?.message?.to))){
               const therapist=await readStaffProfile(event.data?.message?.image);
-              if(["James","Daisy","Jenalyn","Sandra"].includes(therapist)){
+              if(["James","Daisy","Jenalyn","Sandre"].includes(therapist)){
                 row.booking_details={...(row.booking_details??{}),assignment_clue:{type:"offered_profile",therapist}};
               }
             }
@@ -294,7 +294,7 @@ export function serve(env=process.env) {
   return createServer(makeHandler({
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
-    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandra:env.REVIVE_DISPATCH_SANDRE},
+    dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandre:env.REVIVE_DISPATCH_SANDRE},
     readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), store
   })).listen(Number(env.PORT || 3000));
 }
