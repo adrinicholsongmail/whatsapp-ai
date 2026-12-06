@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { pinReference,project } from "./silentProjection.js";
 import { proposedReply } from "./silentFaq.js";
 
@@ -83,6 +83,8 @@ const staffKey = name => {
 };
 const staffLabel=name=>({sandra:"Sandre",jenalyn:"Jennalyn"}[staffKey(name)]??name);
 const regularDayOff={daisy:1,james:1,jenalyn:2,sandra:2};
+const calendarFilterScript="const filterForm=document.getElementById(\"calendar-filters\");\nif(filterForm&&typeof filterForm.requestSubmit===\"function\"){\n  const autoFields=new Set([\"date\",\"days\",\"therapist\"]);\n  filterForm.addEventListener(\"change\",event=>{\n    const field=event.target;\n    if(!autoFields.has(field.name)||!field.value&&field.name!==\"therapist\"||!filterForm.checkValidity()) return;\n    if(field.name===\"date\"&&!/^20\\d\\d-\\d\\d-\\d\\d$/.test(field.value))return;\n    filterForm.requestSubmit();\n  });\n  filterForm.querySelector(\"button[type=submit]\").hidden=true;\n}";
+const calendarFilterHash=createHash("sha256").update(calendarFilterScript).digest("base64");
 function scheduleGrid(date, days, rows, staffFilter, token, demo) {
   const staff=new Map(roster.map(n=>[staffKey(n),staffLabel(n)]));
   for(const r of rows) if(r.therapist && !staff.has(staffKey(r.therapist))) staff.set(staffKey(r.therapist),r.therapist);
@@ -130,7 +132,7 @@ function scheduleGrid(date, days, rows, staffFilter, token, demo) {
   const unassigned=rows.filter(r=>r.status==="confirmed"&&staffKey(r.therapist)==="unassigned").length;
   const assignUrl='?'+new URLSearchParams({date,days:String(days),therapist:"unassigned"});
   const assignNotice=!demo&&unassigned ? '<p class="assign banner"><strong>'+unassigned+' confirmed '+(unassigned===1?'booking needs':'bookings need')+' a therapist.</strong> '+(selected==="unassigned"?"":'<a href="'+esc(assignUrl)+'">Show unassigned bookings</a>')+'</p>' : '';
-  return assignNotice+'<form class="filters" method="get"><label>Date <input type="date" name="date" value="'+esc(date)+'"></label><label>View <select name="days"><option value="1">Day</option><option value="7"'+(days===7?' selected':'')+'>Week</option></select></label><label>Therapist <select name="therapist"><option value="">All therapists</option>'+options+'</select></label>'+(demo?'<input type="hidden" name="preview" value="1">':'')+'<button>View</button></form>'+
+  return assignNotice+'<form id="calendar-filters" class="filters" method="get" action="/revive/schedule"><label>Date <input type="date" name="date" value="'+esc(date)+'"></label><label>View <select name="days"><option value="1">Day</option><option value="7"'+(days===7?' selected':'')+'>Week</option></select></label><label>Therapist <select name="therapist"><option value="">All therapists</option>'+options+'</select></label>'+(demo?'<input type="hidden" name="preview" value="1">':'')+'<button type="submit">View</button></form><script>'+calendarFilterScript+'</script>'+
     '<nav class="links" aria-label="Calendar navigation"><a href="'+esc(link(dateAt(-days)))+'">Previous</a><a href="'+esc(link(calendarDate()))+'">Today</a><a href="'+esc(link(dateAt(days)))+'">Next</a></nav>'+
     '<p class="legend"><span class="booked">Booked</span> <span class="cancelled">Cancelled</span> <span class="unknown">Check availability</span></p>'+
     '<p class="hint">Saudi time · Core slots and confirmed starts. The calendar shows a 30-minute buffer after recorded sessions; check the therapist’s shift and driver travel before offering a gap.</p>'+slices;
@@ -155,7 +157,8 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
     res.setHeader("X-Content-Type-Options","nosniff");
-    res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'");
+    const calendarScriptPolicy=req.url?.split("?")[0]==="/revive/schedule"?" script-src 'sha256-"+calendarFilterHash+"';":"";
+    res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline';"+calendarScriptPolicy+" form-action 'self'; frame-ancestors 'none'");
     const redirect = path => { res.writeHead(303,{Location:path}); res.end(); };
     const send = (status, value="", type="text/plain; charset=utf-8") => {
       res.writeHead(status,{"Content-Type":type}); res.end(value);
