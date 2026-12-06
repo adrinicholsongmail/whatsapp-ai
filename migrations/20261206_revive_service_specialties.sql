@@ -1,3 +1,4 @@
+-- Daisy only. Men's nail specialization intentionally excluded pending therapist-record correction.
 CREATE OR REPLACE FUNCTION public.revive_resolve_therapist()
  RETURNS trigger
  LANGUAGE plpgsql
@@ -18,10 +19,8 @@ declare
   chosen text;
   specialty text;
   service_text text;
-  cohort_text text;
   is_lymphatic boolean;
   is_nails boolean;
-  men_service boolean;
   reason text;
   details jsonb;
 begin
@@ -139,21 +138,16 @@ where n.occurred_at>boundary and n.occurred_at<confirmed.occurred_at
 
   service_text:=lower(translate(coalesce(nullif(confirmed.booking_details->>'service',''),confirmed.booking_details #>> '{schedule_evidence,service}',''),'أإآة','اااه'));
   service_text:=regexp_replace(service_text,'[ً-ٰٟـ]','','g');
-  cohort_text:=lower(translate(coalesce(confirmed.booking_details #>> '{schedule_evidence,service_cohort}',''),'أإآة','اااه'));
   is_lymphatic:=service_text ~ '(^|[^[:alnum:]])(lymphatic|lymph[ -]drainage|(?:ال)?(?:لي?[من]فاوي|لمفي)ه?)([^[:alnum:]]|$)';
   is_nails:=service_text ~ '(^|[^[:alnum:]])(pedicure|manicure|(?:ال)?(?:ب[اي]?د[ي]?كير|من[اي]كير|م[اي]?نيكير|مينيكير))([^[:alnum:]]|$)';
-  men_service:=(cohort_text ~ '^(men|male|رجال|رجالي|للرجال)$' or service_text ~ '(^|[^[:alnum:]])(men|male|mens|للرجال|رجالي)([^[:alnum:]]|$)')
-     and not (cohort_text ~ '^(women|female|نساء|نسائي|للنساء)$' or service_text ~ '(^|[^[:alnum:]])(women|female|womens|للنساء|نسائي)([^[:alnum:]]|$)');
   if service_text !~ '(^|[^[:alnum:]])(without|not|instead|or|بدون|بدل|الغاء|او)([^[:alnum:]]|$)' then
     if is_lymphatic and not is_nails then specialty:='Daisy';
-    elsif is_nails and not is_lymphatic and men_service then specialty:='Sandra';
     end if;
   end if;
   chosen:=coalesce(nullif(booking.therapist,'Unassigned'),dispatched,specialty,conversational);
   if specialty is not null and details->>'assignment_source' is distinct from 'manual' and (
      coalesce(confirmed.booking_details->>'assignment_blocked','false')='true'
      or (specialty='Daisy' and extract(isodow from booking.visit_date)=1)
-     or (specialty='Sandra' and extract(isodow from booking.visit_date)=2)
      or (nullif(booking.therapist,'Unassigned') is not null and booking.therapist<>specialty)
      or (dispatched is not null and dispatched<>specialty)
   ) then
