@@ -154,6 +154,63 @@ function dispatchBatch(copy,role,therapist,occurred,key,recipient) {
   return out;
 }
 
+// Shadow-only dispatch evidence. Existing triggers intentionally do not consume this
+// field: first validate real matches without changing bookings or sending messages.
+function observeDispatch(copy, role, recipientTherapist, occurred, key, recipient) {
+  const txt=arNorm(copy).replace(/\b([ap])\.m\./gi,"$1m");
+  const rows=txt.split(/\r?\n/).map(line=>line.trim().replace(/^[*•]+\s*|\s*[*]+$/g,""));
+  const datePattern=/^(today|tomorrow|اليوم|بكره|بكرا|20\d{2}-\d\d-\d\d)\s*[:.!]?$/i;
+  const dateLabel=/^(?:date|day|appointment date|visit date|التاريخ|اليوم|تاريخ الموعد)\s*[:：]/i;
+  const dayParts=rows.filter(l=>datePattern.test(l)||dateLabel.test(l));
+  const offset=x=>new Date(+occurred+(3+24*x)*3600000).toISOString().slice(0,10);
+  const resolveDay=value=>{
+    const v=value.trim().toLowerCase();
+    if(/^(today|اليوم)$/.test(v))return offset(0);
+    if(/^(tomorrow|بكره|بكرا)$/.test(v))return offset(1);
+    return localBookingDate(v,occurred);
+  };
+  const dates=dayParts.map(l=>resolveDay(l.replace(dateLabel,"").replace(/[:.!]$/,"")));
+  if(dates.some(d=>!d)||new Set(dates).size>1)return {role,reason:"date_unclear",entries:[]};
+  const date=dates[0]??offset(0);
+  if(!dates.length&&/\b(?:tomorrow|next week|next monday|next tuesday)\b|بكره|بكرا|الاسبوع الجاي/i.test(txt))return {role,reason:"date_unclear",entries:[]};
+  const friday=new Date(date+"T12:00:00Z").getUTCDay()===5;
+  const sections=txt.split(/🔴|(?:\r?\n)\s*(?:-{3,}|={3,})\s*(?:\r?\n|$)/).slice(0,40);
+  const entries=[];
+  const reasons=new Set();
+  const phonePattern=/^\+?(?:966[ -]?5|05)(?:[ -]?\d){8}$/;
+  const phoneLabel=/^(?:client(?: phone| number)?|customer(?: phone| number)?|mobile|phone|رقم العميل(?:ه)?|رقم الجوال|جوال العميل(?:ه)?)\s*[:：]/i;
+  const timeLabel=/^(?:time|visit time|appointment time|slot|الوقت|الساعه|وقت الموعد|وقت الجلسه)\s*[:：]/i;
+  const nameLabel=/^(?:therapist|assigned therapist|الاخصائي(?:ه)?|المعالج(?:ه)?)\s*[:：]/i;
+  for(const block of sections){
+    if(/\b(?:cancel\w*|reschedul\w*|ignore|replace\w*|not confirmed|instead|change\w*|tentative)\b|الغاء|ملغي|تاجيل|تعديل|مو مؤكد|غير مؤكد/i.test(block)){reasons.add("change_or_cancel");continue;}
+    const lines=block.split(/\r?\n/).map(l=>l.trim().replace(/^[*•]+\s*|\s*[*]+$/g,""));
+    const unique=x=>[...new Set(x)];
+    const clock=x=>{
+      const v=x.replace(/^(?:@|at\s+)/i,"").trim();
+      return localBookingTime(v.replace(/^(\d{1,2})([0-5]\d)(\s*(?:am|pm|م|ص))$/i,"$1:$2$3"),friday);
+    };
+    const declared=lines.filter(l=>timeLabel.test(l)).map(l=>clock(l.replace(timeLabel,"")));
+    const shorthand=lines.filter(l=>/^@\s*\d/i.test(l)).map(clock);
+    const times=unique([...declared,...shorthand]);
+    if(times.length!==1||!times[0]){reasons.add("time_missing_or_unclear");continue;}
+    const time=times[0];
+    const scheduled=Date.parse(date+"T"+time+":00+03:00");
+    if(scheduled<+occurred-5*60000||scheduled>=+occurred+3*86400000){reasons.add("outside_match_window");continue;}
+    const phoneFields=lines.filter(l=>phoneLabel.test(l)).map(l=>l.replace(phoneLabel,"").trim());
+    const phones=unique([...phoneFields,...lines.filter(l=>phonePattern.test(l))].filter(l=>phonePattern.test(l)).map(l=>phoneDigits(l).replace(/^05/,"9665")));
+    if(phones.length>1||phoneFields.some(l=>!phonePattern.test(l))||phones.includes(recipient)){reasons.add("customer_reference_unclear");continue;}
+    const namedFields=lines.filter(l=>nameLabel.test(l)).map(l=>knownTherapist(l.replace(nameLabel,"")));
+    const names=unique([...namedFields,...lines.map(knownTherapist).filter(Boolean)]);
+    const therapist=role==="therapist"?recipientTherapist:names[0];
+    if(!therapist||names.length>1||names.some(n=>n!==therapist)){reasons.add("therapist_missing_or_unclear");continue;}
+    const pin_ref=pinReference(block,key);
+    if((role==="therapist"&&!phones[0])||(!phones[0]&&!pin_ref)){reasons.add("customer_reference_missing");continue;}
+    entries.push({role,therapist,date,time,date_source:dates.length?"explicit":"same_day_assumption",
+      ...(phones[0]?{client_ref:tag(key,"client",phones[0]).slice(0,20)}:{}),...(pin_ref?{pin_ref}:{})});
+  }
+  return {role,reason:entries.length?"fields_captured":reasons.values().next().value??"unsupported_format",entries};
+}
+
 function rescheduleClue(copy,staff,occurred) {
   const txt=arNorm(copy).toLowerCase().trim().replace(/\b([ap])\.m\./g,"$1m");
   const first=txt.split(/\r?\n/)[0];
@@ -263,6 +320,9 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   if(dispatchRecipient && dispatchRole && m.type==="text" && !booking.dispatch_clue) {
     const entries=dispatchBatch(copy,dispatchRole,staffRecipients[0],time,key,digits);
     if(entries.length) booking.dispatch_entries=entries;
+  }
+  if(dispatchRole && m.type==="text") {
+    booking.dispatch_observation=observeDispatch(copy,dispatchRole,staffRecipients[0],time,key,digits);
   }
   // Save booking evidence independently of calendar eligibility. No raw transcript or receipt payload.
   if (staff && m.type==="text" && !dispatchRecipient && (confirmed || changed || cancelled || kind==="reschedule_confirmed")) {
