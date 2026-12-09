@@ -188,30 +188,40 @@ function observeDispatch(copy, role, recipientTherapist, occurred, key, recipien
   };
   const timeLabel=/^(?:time|visit time|appointment time|massage time|booking time|slot|الوقت|الساعه|وقت الموعد|وقت الجلسه|موعد الجلسه)\s*[:：-]\s*/i;
   const nameLabel=/^(?:therapist|assigned therapist|drop[- ]?off (?:for|to)|الاخصائي(?:ه)?|المعالج(?:ه)?|توصيل (?:لـ?|الى))\s*[:：-]\s*/i;
-  const clockToken=/(?:^\s*(?:@|at\s+|الساعه\s+)?\s*)(\d{1,2}(?::[0-5]\d)?\s*(?:am|pm|صباحا?|مساء?|م|ص)|\d{1,2}:[0-5]\d)(?:\s*[.!،]?)$/iu;
-  const pairA=/^(.{1,36}?)\s*(?:@|\bat\b|الساعه)\s*(\d{1,4}(?::[0-5]\d)?\s*(?:am|pm|صباحا?|مساء?|م|ص)?)$/iu;
+  // WhatsApp dispatches use PM shorthand; keep it confined to whole clock fragments.
+  const clockEmoji=/^(?:[🕐-🕧]|[⏰⏱⏲⌚🕰])\uFE0F?\s*/u;
+  const timePrefix=/^(?:[@:：]\s*|(?:at|الساعه|ساعه)\s+)/iu;
+  const clockWords=Object.freeze({one:1,two:2,three:3,four:4,five:5,six:6,seven:7,eight:8,nine:9,ten:10,twelve:12,
+    واحده:1,واحد:1,ثنتين:2,اثنين:2,اثنتين:2,ثلاث:3,ثلاثه:3,اربع:4,اربعه:4,خمس:5,خمسه:5,ست:6,سته:6,سبع:7,سبعه:7,ثمان:8,ثمانيه:8,تمانيه:8,تسع:9,تسعه:9,عشر:10,عشره:10,"اثنا عشر":12,"اثنتا عشره":12});
+  const pairA=/^(.{1,36}?)\s*(?:@|\bat\b|الساعه|[🕐-🕧]|[⏰⏱⏲⌚🕰])\uFE0F?\s*(.+)$/iu;
+  const pairBare=/^(.{1,36}?)\s+(\d{1,4}(?:\s*[:.]\s*\d{2})?\s*(?:am|pm|صباحا?|مساء?|م|ص)?[.!،]?)$/iu;
+  const cleanedClock=x=>x.trim().replace(clockEmoji,"").replace(timePrefix,"").trim().replace(/[.!،]+$/u,"").trim();
+  const clockCandidate=(x,allowWords=false)=>{
+    const v=cleanedClock(x).toLowerCase();
+    if(allowWords&&Object.hasOwn(clockWords,v))return true;
+    return /^(?:\d{1,2}(?:\s*[:.]\s*\d{2})?|\d{3,4})(?:\s*(?:[ap]m|صباحا?|مساء?|م|ص))?$/iu.test(v)
+      && (!/^\d{1,2}$/.test(v) || +v<=23);
+  };
+  const clock=x=>{
+    let v=cleanedClock(x).toLowerCase();
+    if(Object.hasOwn(clockWords,v))v=String(clockWords[v]);
+    v=v.replace(/^(\d{1,2})\s*\.\s*(\d{2})/,"$1:$2")
+      .replace(/^(\d{1,2})([0-5]\d)(\s*(?:am|pm|م|ص|صباحا?|مساء?))?$/i,"$1:$2$3");
+    return localBookingTime(v,friday);
+  };
   for(const block of sections){
     if(/\b(?:cancel\w*|reschedul\w*|ignore|replace\w*|not confirmed|instead|change\w*|tentative)\b|الغاء|ملغي|تاجيل|تعديل|مو مؤكد|غير مؤكد/i.test(block)){reasons.add("change_or_cancel");continue;}
     const lines=fragments(block);
     const unique=x=>[...new Set(x)];
     const terminal=x=>knownTherapist(x.replace(/^(?:drop[- ]?off\s+(?:for|to)\s+|(?:مع|ل)\s+)/iu,""));
-    const pairs=lines.flatMap(l=>{const m=l.match(pairA), who=m&&terminal(m[1]);return who?[{therapist:who,clock:m[2]}]:[]});
+    const pairs=lines.flatMap(l=>{const m=l.match(pairA)??l.match(pairBare), who=m&&terminal(m[1]);return who&&clockCandidate(m[2],true)?[{therapist:who,clock:m[2]}]:[]});
     const namedFields=lines.filter(l=>nameLabel.test(l)).map(l=>terminal(l.replace(nameLabel,"")));
     const names=unique([...namedFields.filter(Boolean),...lines.map(terminal).filter(Boolean),...pairs.map(x=>x.therapist)]);
     const therapist=role==="therapist"?recipientTherapist:names[0];
-    const clock=x=>{
-      const v=x.replace(/^(?:@|at\s+|الساعه\s+)/iu,"").trim();
-      const parsed=v.replace(/^(\d{1,2})([0-5]\d)(\s*(?:am|pm|م|ص))$/i,"$1:$2$3");
-      return localBookingTime(parsed,friday);
-    };
     const declared=lines.filter(l=>timeLabel.test(l)).map(l=>clock(l.replace(timeLabel,"")));
-    const skipStandalone=lines.some(l=>/^(?:pick[- ]?up(?:\b|:)|collect(?:ion)?(?:\b|:)|وقت (?:الاستلام|التحرك)|استلام(?:\s|:|$)|وقت الوصول)/iu.test(l));
-    const shorthand=lines.flatMap(l=>{
-      if(/^@\s*\d/i.test(l))return [clock(l)];
-      const match=skipStandalone?null:l.match(clockToken);
-      return match?[clock(match[1])]:[];
-    });
-    const times=unique([...declared,...shorthand,...pairs.map(x=>clock(x.clock))]);
+    const pickupContext=lines.some(l=>/^(?:pick[- ]?up(?:\b|:)|collect(?:ion)?(?:\b|:)|وقت (?:الاستلام|التحرك)|استلام(?:\s|:|$)|وقت الوصول)/iu.test(l));
+    const shorthand=pickupContext?[]:lines.flatMap(l=>clockCandidate(l,clockEmoji.test(l)||timePrefix.test(l))?[clock(l)]:[]);
+    const times=unique([...declared,...shorthand,...(pickupContext?[]:pairs.map(x=>clock(x.clock)))]);
     if(times.length!==1||!times[0]){reasons.add("time_missing_or_unclear");continue;}
     const time=times[0];
     const scheduled=Date.parse(date+"T"+time+":00+03:00");
