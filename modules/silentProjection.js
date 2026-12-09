@@ -154,19 +154,18 @@ function dispatchBatch(copy,role,therapist,occurred,key,recipient) {
   return out;
 }
 
-// Shadow-only dispatch evidence. Existing triggers intentionally do not consume this
-// field: first validate real matches without changing bookings or sending messages.
+// Extract minimized dispatch evidence for the guarded pilot. Never retain message text.
 function observeDispatch(copy, role, recipientTherapist, occurred, key, recipient) {
   const txt=arNorm(copy).replace(/\b([ap])\.m\./gi,"$1m");
   const rows=txt.split(/\r?\n/).map(line=>line.trim().replace(/^[*•]+\s*|\s*[*]+$/g,""));
-  const datePattern=/^(today|tomorrow|اليوم|بكره|بكرا|20\d{2}-\d\d-\d\d)\s*[:.!]?$/i;
+  const datePattern=/^(today|tomorrow|اليوم|بكره|بكرا|غدا|20\d{2}-\d\d-\d\d)\s*[:.!]?$/i;
   const dateLabel=/^(?:date|day|appointment date|visit date|التاريخ|اليوم|تاريخ الموعد)\s*[:：]/i;
-  const dayParts=rows.filter(l=>datePattern.test(l)||dateLabel.test(l));
+  const dayParts=rows.flatMap(l=>l.split(/[|•;؛]/u).map(s=>s.trim())).filter(l=>datePattern.test(l)||dateLabel.test(l));
   const offset=x=>new Date(+occurred+(3+24*x)*3600000).toISOString().slice(0,10);
   const resolveDay=value=>{
     const v=value.trim().toLowerCase();
     if(/^(today|اليوم)$/.test(v))return offset(0);
-    if(/^(tomorrow|بكره|بكرا)$/.test(v))return offset(1);
+    if(/^(tomorrow|بكره|بكرا|غدا)$/.test(v))return offset(1);
     return localBookingDate(v,occurred);
   };
   const dates=dayParts.map(l=>resolveDay(l.replace(dateLabel,"").replace(/[:.!]$/,"")));
@@ -177,32 +176,50 @@ function observeDispatch(copy, role, recipientTherapist, occurred, key, recipien
   const sections=txt.split(/🔴|(?:\r?\n)\s*(?:-{3,}|={3,})\s*(?:\r?\n|$)/).slice(0,40);
   const entries=[];
   const reasons=new Set();
-  const phonePattern=/^\+?(?:966[ -]?5|05)(?:[ -]?\d){8}$/;
-  const phoneLabel=/^(?:client(?: phone| number)?|customer(?: phone| number)?|mobile|phone|رقم العميل(?:ه)?|رقم الجوال|جوال العميل(?:ه)?)\s*[:：]/i;
-  const timeLabel=/^(?:time|visit time|appointment time|slot|الوقت|الساعه|وقت الموعد|وقت الجلسه)\s*[:：]/i;
-  const nameLabel=/^(?:therapist|assigned therapist|الاخصائي(?:ه)?|المعالج(?:ه)?)\s*[:：]/i;
+  // Keep appointment fragments separate; never scan arbitrary prose for a person or time.
+  const fragments=block=>block.split(/(?:\r?\n|[|•;؛]|\s+[-–—]\s+)/u).map(l=>l.trim().replace(/^[_*]+\s*|\s*[_*]+$/g,"")).filter(Boolean);
+  const phonePattern=/^(?:\+?966|00966|0)[ .()-]*5(?:[ .()-]*\d){8}$/;
+  const phoneLabel=/^(?:client(?:['’]s)?(?: phone(?: number)?| number| mobile)?|customer(?:['’]s)?(?: phone(?: number)?| number| mobile)?|mobile(?: number)?|phone(?: number)?|رقم العميل(?:ه)?|رقم الزبون(?:ه)?|رقم الجوال|جوال العميل(?:ه)?|جوال)\s*[:：-]\s*/iu;
+  const parsePhone=value=>{
+    const v=value.trim().replace(/^(?:📞|☎️?|📱)\s*/u,"");
+    if (phonePattern.test(v)) return v.replace(/\D/g,"").replace(/^00966/,"966").replace(/^05/,"9665");
+    const wa=v.match(/^https:\/\/wa\.me\/((?:966|00966|0)5\d{8})\/?$/i);
+    return wa?.[1]?.replace(/^00966/,"966").replace(/^05/,"9665")??null;
+  };
+  const timeLabel=/^(?:time|visit time|appointment time|massage time|booking time|slot|الوقت|الساعه|وقت الموعد|وقت الجلسه|موعد الجلسه)\s*[:：-]\s*/i;
+  const nameLabel=/^(?:therapist|assigned therapist|drop[- ]?off (?:for|to)|الاخصائي(?:ه)?|المعالج(?:ه)?|توصيل (?:لـ?|الى))\s*[:：-]\s*/i;
+  const clockToken=/(?:^\s*(?:@|at\s+|الساعه\s+)?\s*)(\d{1,2}(?::[0-5]\d)?\s*(?:am|pm|صباحا?|مساء?|م|ص)|\d{1,2}:[0-5]\d)(?:\s*[.!،]?)$/iu;
+  const pairA=/^(.{1,36}?)\s*(?:@|\bat\b|الساعه)\s*(\d{1,4}(?::[0-5]\d)?\s*(?:am|pm|صباحا?|مساء?|م|ص)?)$/iu;
   for(const block of sections){
     if(/\b(?:cancel\w*|reschedul\w*|ignore|replace\w*|not confirmed|instead|change\w*|tentative)\b|الغاء|ملغي|تاجيل|تعديل|مو مؤكد|غير مؤكد/i.test(block)){reasons.add("change_or_cancel");continue;}
-    const lines=block.split(/\r?\n/).map(l=>l.trim().replace(/^[*•]+\s*|\s*[*]+$/g,""));
+    const lines=fragments(block);
     const unique=x=>[...new Set(x)];
+    const terminal=x=>knownTherapist(x.replace(/^(?:drop[- ]?off\s+(?:for|to)\s+|(?:مع|ل)\s+)/iu,""));
+    const pairs=lines.flatMap(l=>{const m=l.match(pairA), who=m&&terminal(m[1]);return who?[{therapist:who,clock:m[2]}]:[]});
+    const namedFields=lines.filter(l=>nameLabel.test(l)).map(l=>terminal(l.replace(nameLabel,"")));
+    const names=unique([...namedFields.filter(Boolean),...lines.map(terminal).filter(Boolean),...pairs.map(x=>x.therapist)]);
+    const therapist=role==="therapist"?recipientTherapist:names[0];
     const clock=x=>{
-      const v=x.replace(/^(?:@|at\s+)/i,"").trim();
-      return localBookingTime(v.replace(/^(\d{1,2})([0-5]\d)(\s*(?:am|pm|م|ص))$/i,"$1:$2$3"),friday);
+      const v=x.replace(/^(?:@|at\s+|الساعه\s+)/iu,"").trim();
+      const parsed=v.replace(/^(\d{1,2})([0-5]\d)(\s*(?:am|pm|م|ص))$/i,"$1:$2$3");
+      return localBookingTime(parsed,friday);
     };
     const declared=lines.filter(l=>timeLabel.test(l)).map(l=>clock(l.replace(timeLabel,"")));
-    const shorthand=lines.filter(l=>/^@\s*\d/i.test(l)).map(clock);
-    const times=unique([...declared,...shorthand]);
+    const skipStandalone=lines.some(l=>/^(?:pick[- ]?up(?:\b|:)|collect(?:ion)?(?:\b|:)|وقت (?:الاستلام|التحرك)|استلام(?:\s|:|$)|وقت الوصول)/iu.test(l));
+    const shorthand=lines.flatMap(l=>{
+      if(/^@\s*\d/i.test(l))return [clock(l)];
+      const match=skipStandalone?null:l.match(clockToken);
+      return match?[clock(match[1])]:[];
+    });
+    const times=unique([...declared,...shorthand,...pairs.map(x=>clock(x.clock))]);
     if(times.length!==1||!times[0]){reasons.add("time_missing_or_unclear");continue;}
     const time=times[0];
     const scheduled=Date.parse(date+"T"+time+":00+03:00");
     if(scheduled<+occurred-5*60000||scheduled>=+occurred+3*86400000){reasons.add("outside_match_window");continue;}
-    const phoneFields=lines.filter(l=>phoneLabel.test(l)).map(l=>l.replace(phoneLabel,"").trim());
-    const phones=unique([...phoneFields,...lines.filter(l=>phonePattern.test(l))].filter(l=>phonePattern.test(l)).map(l=>phoneDigits(l).replace(/^05/,"9665")));
-    if(phones.length>1||phoneFields.some(l=>!phonePattern.test(l))||phones.includes(recipient)){reasons.add("customer_reference_unclear");continue;}
-    const namedFields=lines.filter(l=>nameLabel.test(l)).map(l=>knownTherapist(l.replace(nameLabel,"")));
-    const names=unique([...namedFields,...lines.map(knownTherapist).filter(Boolean)]);
-    const therapist=role==="therapist"?recipientTherapist:names[0];
-    if(!therapist||names.length>1||names.some(n=>n!==therapist)){reasons.add("therapist_missing_or_unclear");continue;}
+    const phoneFields=lines.filter(l=>phoneLabel.test(l)).map(l=>parsePhone(l.replace(phoneLabel,"")));
+    const phones=unique([...phoneFields,...lines.map(parsePhone)].filter(Boolean));
+    if(phones.length>1||phoneFields.includes(null)||phones.includes(recipient)){reasons.add("customer_reference_unclear");continue;}
+    if(!therapist||names.length>1||namedFields.includes(null)||names.some(n=>n!==therapist)){reasons.add("therapist_missing_or_unclear");continue;}
     const pin_ref=pinReference(block,key);
     if((role==="therapist"&&!phones[0])||(!phones[0]&&!pin_ref)){reasons.add("customer_reference_missing");continue;}
     entries.push({role,therapist,date,time,date_source:dates.length?"explicit":"same_day_assumption",
