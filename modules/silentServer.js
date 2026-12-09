@@ -224,7 +224,7 @@ export function makeStore(base,key) {
     return r.status===204||options.method==="POST" ? null : r.json();
   };
 }
-export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile,reviewCaptureUntil=0}) {
+export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile,reviewCaptureUntil=0,dispatchCaptureUntil=0}) {
   if (!secret || !connection || !identityKey || !Number.isFinite(Date.parse(cutoff))) throw Error("observer configuration missing");
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
@@ -266,9 +266,23 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
               }
             }
           }
+          const dispatchObservation=row.booking_details?.dispatch_observation;
+          if(dispatchObservation) {
+            delete row.booking_details.dispatch_observation;
+            if(!Object.keys(row.booking_details).length) delete row.booking_details;
+          }
           await store("revive_silent_events","?on_conflict=event_key",{
             method:"POST", headers:{Prefer:"resolution=ignore-duplicates,return=minimal"}, body:JSON.stringify(row)
           });
+          if(dispatchObservation && Date.now()<dispatchCaptureUntil) {
+            try {
+              await store("rpc/revive_capture_dispatch_pilot","",{
+                method:"POST", timeoutMs:850, body:JSON.stringify({
+                  payload:{event_key:row.event_key,occurred_at:row.occurred_at,...dispatchObservation}
+                })
+              });
+            } catch { console.warn("Revive temporary dispatch capture skipped"); }
+          }
           if(Date.now()<reviewCaptureUntil){
             try {
               const sample=reviewRow(event,row,identityKey,driverPhone,dispatchPhones);
@@ -381,7 +395,7 @@ export function serve(env=process.env) {
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
     dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandre:env.REVIVE_DISPATCH_SANDRE},
-    readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), reviewCaptureUntil:Date.parse("2026-12-10T00:00:00Z"), store
+    readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), reviewCaptureUntil:Date.parse("2026-12-10T00:00:00Z"), dispatchCaptureUntil:Date.parse("2026-12-12T12:00:00Z"), store
   })).listen(Number(env.PORT || 3000));
 }
 
