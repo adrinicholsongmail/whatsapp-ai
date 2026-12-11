@@ -1,3 +1,4 @@
+import { parseReplayConfig, renderDispatchReplay, sealReplay } from "./reviveDispatchReplay.js";
 import { reviewRow } from "./reviveReviewSample.js";
 import { createServer } from "node:http";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -224,7 +225,7 @@ export function makeStore(base,key) {
     return r.status===204||options.method==="POST" ? null : r.json();
   };
 }
-export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile,reviewCaptureUntil=0,dispatchCaptureUntil=0}) {
+export function makeHandler({secret,connection,identityKey,cutoff,store,dashboardPassword,driverPhone,dispatchPhones,readStaffProfile,reviewCaptureUntil=0,dispatchCaptureUntil=0,replayConfig=null}) {
   if (!secret || !connection || !identityKey || !Number.isFinite(Date.parse(cutoff))) throw Error("observer configuration missing");
   return async (req,res) => {
     res.setHeader("Cache-Control","no-store");
@@ -252,6 +253,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
         let event;
         try { event=JSON.parse(raw); } catch { return send(400); }
         const row=project(event ?? {},identityKey,connection,driverPhone,dispatchPhones);
+        let replayObservation=null;
         if (row && Date.parse(row.occurred_at)>=Date.parse(cutoff)) {
           if(readStaffProfile && row.direction==="staff" && row.media_type==="image"){
             const canonicalPhone=v=>{
@@ -267,6 +269,7 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             }
           }
           const dispatchObservation=row.booking_details?.dispatch_observation;
+          replayObservation=dispatchObservation??null;
           if(dispatchObservation) {
             delete row.booking_details.dispatch_observation;
             if(!Object.keys(row.booking_details).length) delete row.booking_details;
@@ -292,7 +295,23 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             } catch { console.warn("Revive temporary review sample save skipped"); }
           }
         }
+        if(replayConfig) {
+          try {
+            const replay=sealReplay(event,{config:replayConfig,connection,driverPhone,dispatchPhones,identityKey,observation:replayObservation});
+            if(replay) await store("rpc/revive_dispatch_replay_write","",{method:"POST",timeoutMs:850,body:JSON.stringify({payload:replay})});
+          } catch { console.warn("Revive private dispatch replay save skipped"); }
+        }
         return send(200,'{"status":"ok"}',"application/json");
+      }
+      if (url.pathname==="/revive/dispatch-replay") {
+        res.setHeader("Referrer-Policy","no-referrer");
+        res.setHeader("X-Content-Type-Options","nosniff");
+        res.setHeader("X-Frame-Options","DENY");
+        res.setHeader("Content-Security-Policy","default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
+        res.setHeader("X-Robots-Tag","noindex, nofollow, noarchive");
+        const result=await renderDispatchReplay(req,url,replayConfig,(args)=>store("rpc/revive_dispatch_replay_read","?"+new URLSearchParams(Object.entries(args).filter(([,v])=>v!==null)),{}));
+        if(result.status===401)res.setHeader("WWW-Authenticate",'Basic realm="Revive owner replay"');
+        return send(result.status,result.body,result.type);
       }
       if (["/revive/schedule","/revive/dialogue"].includes(url.pathname)) {
         if (!dashboardPassword || dashboardPassword.length<24) return send(404);
@@ -395,6 +414,7 @@ export function serve(env=process.env) {
     secret:env.WAIA_CONNECT_WEBHOOK_SECRET, connection:env.WAIA_CONNECT_CONNECTION_ID,
     identityKey:env.REVIVE_OBSERVER_IDENTITY_KEY, cutoff:env.REVIVE_OBSERVER_CUTOFF,
     dashboardPassword:env.REVIVE_OBSERVER_DASHBOARD_PASSWORD, driverPhone:env.REVIVE_DISPATCH_DRIVER, dispatchPhones:{James:env.REVIVE_DISPATCH_JAMES,Daisy:env.REVIVE_DISPATCH_DAISY,Jenalyn:env.REVIVE_DISPATCH_JENALYN,Sandre:env.REVIVE_DISPATCH_SANDRE},
+    replayConfig:parseReplayConfig(env),
     readStaffProfile:makeStaffProfileReader({apiKey:env.WAIA_CONNECT_API_KEY}), reviewCaptureUntil:Date.parse("2026-12-10T00:00:00Z"), dispatchCaptureUntil:Date.parse("2026-12-12T12:00:00Z"), store
   })).listen(Number(env.PORT || 3000));
 }
