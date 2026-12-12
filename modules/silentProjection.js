@@ -10,7 +10,7 @@ function isoDate(v) {
 const arNorm=s=>s.normalize("NFKC").replace(/[\u064b-\u065f\u0670ـ]/g,"").replace(/[أإآ]/g,"ا").replace(/ة/g,"ه");
 const monthKeys=["يناير","فبراير","مارس","ابريل","مايو","يونيو","يوليو","اغسطس","سبتمبر","اكتوبر","نوفمبر","ديسمبر"];
 const therapistNames = Object.freeze({
-  james:"James","جيمس":"James","جيمز":"James",daisy:"Daisy",daisey:"Daisy",dazy:"Daisy","ديزي":"Daisy","دايزي":"Daisy","داييسي":"Daisy",jennalyn:"Jenalyn",jenny:"Jenalyn",jen:"Jenalyn",jeanie:"Jenalyn",jeannie:"Jenalyn",jennie:"Jenalyn",genie:"Jenalyn",janelle:"Jenalyn",jenelyn:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn","جني":"Jenalyn","جينلين":"Jenalyn","جنالين":"Jenalyn","جينيلين":"Jenalyn","جينيلن":"Jenalyn","جانيلين":"Jenalyn",
+  james:"James","جيمس":"James","جيمز":"James",daisy:"Daisy",daisey:"Daisy",dazy:"Daisy","ديزي":"Daisy","دايزي":"Daisy","داييسي":"Daisy",jennalyn:"Jenalyn",jenny:"Jenalyn",jen:"Jenalyn",jeanie:"Jenalyn",jeannie:"Jenalyn",jennie:"Jenalyn",genie:"Jenalyn",jay:"Jenalyn","جنلن":"Jenalyn",janelle:"Jenalyn",jenelyn:"Jenalyn","جيني":"Jenalyn",jenalyn:"Jenalyn","جينالين":"Jenalyn","جينلن":"Jenalyn","جونلن":"Jenalyn","جني":"Jenalyn","جينلين":"Jenalyn","جنالين":"Jenalyn","جينيلين":"Jenalyn","جينيلن":"Jenalyn","جانيلين":"Jenalyn",
   sandra:"Sandre",sandray:"Sandre",sandry:"Sandre",sandre:"Sandre",sander:"Sandre","ساندرا":"Sandre","ساندري":"Sandre","ساندر":"Sandre","ساندريه":"Sandre"
 });
 const weekdayKeys=["الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه","السبت"];
@@ -155,7 +155,7 @@ function dispatchBatch(copy,role,therapist,occurred,key,recipient) {
 }
 
 // Extract minimized dispatch evidence for the guarded pilot. Never retain message text.
-function observeDispatch(copy, role, recipientTherapist, occurred, key, recipient) {
+function observeDispatch(copy, role, recipientTherapist, occurred, key, recipient, phoneHandoff=false) {
   const txt=arNorm(copy).replace(/\b([ap])\.m\./gi,"$1m");
   const rows=txt.split(/\r?\n/).map(line=>line.trim().replace(/^[*•]+\s*|\s*[*]+$/g,""));
   const datePattern=/^(today|tomorrow|اليوم|بكره|بكرا|غدا|20\d{2}-\d\d-\d\d)\s*[:.!]?$/i;
@@ -222,14 +222,25 @@ function observeDispatch(copy, role, recipientTherapist, occurred, key, recipien
     const pickupContext=lines.some(l=>/^(?:pick[- ]?up(?:\b|:)|collect(?:ion)?(?:\b|:)|وقت (?:الاستلام|التحرك)|استلام(?:\s|:|$)|وقت الوصول)/iu.test(l));
     const shorthand=pickupContext?[]:lines.flatMap(l=>clockCandidate(l,clockEmoji.test(l)||timePrefix.test(l))?[clock(l)]:[]);
     const times=unique([...declared,...shorthand,...(pickupContext?[]:pairs.map(x=>clock(x.clock)))]);
-    if(times.length!==1||!times[0]){reasons.add("time_missing_or_unclear");continue;}
+    if(!phoneHandoff&&(times.length!==1||!times[0])){reasons.add("time_missing_or_unclear");continue;}
     const time=times[0];
-    const scheduled=Date.parse(date+"T"+time+":00+03:00");
-    if(scheduled<+occurred-5*60000||scheduled>=+occurred+3*86400000){reasons.add("outside_match_window");continue;}
+    if(time){
+      const scheduled=Date.parse(date+"T"+time+":00+03:00");
+      if(dates.length&&(scheduled<+occurred-5*60000||scheduled>=+occurred+3*86400000)){reasons.add("outside_match_window");continue;}
+      if(!phoneHandoff&&scheduled<+occurred-5*60000){reasons.add("outside_match_window");continue;}
+    }
     const phoneFields=lines.filter(l=>phoneLabel.test(l)).map(l=>parsePhone(l.replace(phoneLabel,"")));
     const phones=unique([...phoneFields,...lines.map(parsePhone)].filter(Boolean));
     if(phones.length>1||phoneFields.includes(null)||phones.includes(recipient)){reasons.add("customer_reference_unclear");continue;}
     if(!therapist||names.length>1||namedFields.includes(null)||names.some(n=>n!==therapist)){reasons.add("therapist_missing_or_unclear");continue;}
+    if(phoneHandoff){
+      // A phone alone can resolve a unique booking; an ambiguous or malformed time cannot.
+      if(role!=="therapist"||!phones[0]||pickupContext||times.length>1||times.includes(null)||
+        (!time&&lines.some(l=>timeLabel.test(l)||timePrefix.test(l)||clockEmoji.test(l)))) continue;
+      entries.push({therapist,client_ref:tag(key,"client",phones[0]).slice(0,20),
+        ...(dates.length?{date}:{}),...(time?{time}:{})});
+      continue;
+    }
     const pin_ref=pinReference(block,key);
     if((role==="therapist"&&!phones[0])||(!phones[0]&&!pin_ref)){reasons.add("customer_reference_missing");continue;}
     entries.push({role,therapist,date,time,date_source:dates.length?"explicit":"same_day_assumption",
@@ -277,13 +288,15 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   const staff = event.type === "message.echo" && event.data?.origin === "device";
   if ((!inbound && !staff) || !m || !["text","image","document","audio","video","location","interactive"].includes(m.type)) return null;
   const rawId = m.id || event.id;
-  const digits = String(inbound ? m.from : m.to).replace(/^whatsapp:/i,"").replace(/^\+/,"");
+  const compact=phoneDigits(inbound ? m.from : m.to);
+  const canonicalSaudi=p=>/^05\d{8}$/.test(p)?"966"+p.slice(1):/^009665\d{8}$/.test(p)?p.slice(2):p;
+  const digits=canonicalSaudi(compact);
   const occurred = String(m.timestamp ?? event.createdAt ?? "");
   const time = /^\d{10}$/.test(occurred) ? new Date(Number(occurred)*1000) : new Date(occurred);
   if (!rawId || !/^\d{8,15}$/.test(digits) || !Number.isFinite(+time)) return null;
   const copy = normalize(String(m.type === "text" ? m.text?.body ?? "" : "").slice(0,4000));
   const driver = String(driverPhone || "").replace(/^whatsapp:/i,"").replace(/[^0-9]/g,"");
-  const localToInternational=p=>/^05\d{8}$/.test(p)?"966"+p.slice(1):p;
+  const localToInternational=canonicalSaudi;
   const driverCopy = staff && !!driver && digits === localToInternational(driver);
   const staffRecipients = staff?["James","Daisy","Jenalyn","Sandre"].filter(name=>{
     const phone=phoneDigits(dispatchPhones?.[name]);
@@ -305,7 +318,7 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   const changed = /\brescheduled\b|تم\s+(?:تغيير|تعديل)\s+(?:حجزك|الحجز|موعدك)/i.test(operative);
   const quotes = staff ? [...new Set([...operative.matchAll(/(?:^|[^\d.,])([1-9]\d{0,3}(?:[.,]\d\d)?)[ \t]*(?:SAR\b|SR\b|ريال|ر\.?س)/gi)].map(x=>Number(x[1].replace(",","."))))] : [];
   const ambiguousPrice = /\b(?:deposit|balance|remaining|discount|delivery fee|starts? from|or)\b|عربون|متبقي|خصم|توصيل|ابتداء|\sأو\s/i.test(operative);
-  const labelPrice=field(copy,["اجمالي الفاتوره","الاجمالي","total","total price"]).match(/^([1-9]\d{0,3}(?:[.,]\d{1,2})?)\s*(?:ريال|sar|sr|ر\.?س)?$/i);
+  const labelPrice=field(copy,["اجمالي الفاتوره","الاجمالي","total","total price"]).match(/^([1-9]\d{0,3}(?:[.,]\d{1,2})?)\s*(?:ريال|sar|sr|ر\.?س)?(?:\s+غير مدفوعه?)?$/i);
   const quoted = confirmed&&labelPrice ? Number(labelPrice[1].replace(",", ".")) : quotes.length === 1 && !ambiguousPrice ? quotes[0] : null;
   const dayLine=field(operative,["اليوم","التاريخ","date","day"]);
   const hourLine=field(operative,["الساعه","الوقت","time"]);
@@ -350,13 +363,21 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
   }
   if(dispatchRole && m.type==="text") {
     booking.dispatch_observation=observeDispatch(copy,dispatchRole,staffRecipients[0],time,key,digits);
+    if(dispatchRole==="therapist"){
+      const {entries}=observeDispatch(copy,dispatchRole,staffRecipients[0],time,key,digits,true);
+      if(entries.length) booking.therapist_phone_handoffs=entries;
+    }
   }
   // Save booking evidence independently of calendar eligibility. No raw transcript or receipt payload.
   if (staff && m.type==="text" && !dispatchRecipient && (confirmed || changed || cancelled || kind==="reschedule_confirmed")) {
     const therapist=knownTherapist(field(operative,["الاخصائي","الاخصائيه","المعالج","المعالجه","اسم الاخصائي","اسم الاخصائيه","therapist","assigned therapist"]));
     const service=field(operative,["نوع المساج","نوع الخدمه","service"]);
-    const duration=field(operative,["المده","مده الجلسه","duration"]).match(/^(\d{2,3})\s*(?:دقيقه|دقائق|min(?:utes?)?)?$/i)?.[1];
-    const serviceCohort=field(operative,["الخدمه","service for"]);
+    const durationLabel=field(operative,["المده","مده الجلسه","duration"]).trim();
+    const duration=durationLabel.match(/^(\d{2,3})\s*(?:دقيقه|دقائق|min(?:utes?)?)?$/i)?.[1]
+      ?? (/^ساعه\s*و\s*نصف$/.test(durationLabel)?90:/^ساعه$/.test(durationLabel)?60:null);
+    const rawCohort=field(operative,["الخدمه","service for"]);
+    const serviceCohort=/^(?:رجل|رجال|رجالي|men)$/i.test(rawCohort)?"رجال":
+      /^(?:امراه|سيده|نساء|نسائي|women)$/i.test(rawCohort)?"نساء":null;
     const compactDate=dayLine.trim().replace(/\*/g,"").trim().toLowerCase();
     const compactTime=hourLine.trim().replace(/\*/g,"").trim().toLowerCase();
     const dateLabel=/^(?:20\d{2}-\d\d-\d\d|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|today|tomorrow|اليوم|بكره|بكرا|غدا|monday|tuesday|wednesday|thursday|friday|saturday|sunday|الاحد|الاثنين|الثلاثاء|الاربعاء|الخميس|الجمعه|السبت)$/i.test(compactDate)?compactDate:null;
@@ -373,13 +394,14 @@ export function project(event,key,connection,driverPhone,dispatchPhones={}) {
       ...(!bookedDate&&dateLabel?{date_label:dateLabel}:{}),
       ...(!bookedTime&&timeLabel?{time_label:timeLabel}:{}),
       ...(therapist?{therapist}:{}),
-      ...(/^(?:نساء|رجال|نسائي|رجالي|women|men)$/i.test(serviceCohort)?{service_cohort:serviceCohort}:{}),
+      ...(serviceCohort?{service_cohort:serviceCohort}:{}),
       ...(service&&service.length<=100?{service}:{}),
       ...(duration&&+duration>=15&&+duration<=360?{duration:+duration}:{}),
       ...(quoted!==null?{quoted_sar:quoted}:{})
     };
   }
   if (kind === "confirmation_candidate") {
+    if(booking.schedule_evidence?.duration) booking.duration=booking.schedule_evidence.duration;
     if (/\b(?:not available|unavailable)\b|غير متاح|مو\s+متاح|مش\s+متاح|ما\s+(?:هي\s+|هو\s+)?متاح/.test(arNorm(copy).toLowerCase())) booking.assignment_blocked=true;
     booking.phone = "+"+digits;
     const therapist=field(copy,["الاخصائي","الاخصائيه","المعالج","المعالجه","اسم الاخصائي","اسم الاخصائيه","therapist","assigned therapist"]);

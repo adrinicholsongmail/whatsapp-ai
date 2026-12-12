@@ -274,6 +274,11 @@ export function makeHandler({secret,connection,identityKey,cutoff,store,dashboar
             delete row.booking_details.dispatch_observation;
             if(!Object.keys(row.booking_details).length) delete row.booking_details;
           }
+          // The calendar only uses verified therapist-recipient handoffs; keep legacy observations out of assignment triggers.
+          if(dispatchObservation) {
+            delete row.booking_details?.dispatch_clue;
+            delete row.booking_details?.dispatch_entries;
+          }
           await store("revive_silent_events","?on_conflict=event_key",{
             method:"POST", headers:{Prefer:"resolution=ignore-duplicates,return=minimal"}, body:JSON.stringify(row)
           });
